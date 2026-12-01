@@ -1,0 +1,128 @@
+import { prefersReducedMotion } from "./config.js";
+
+/**
+ * Lightweight particle / float text pools — no allocations in steady state.
+ */
+export class Effects {
+  constructor() {
+    this.reduced = prefersReducedMotion();
+    this.bursts = Array.from({ length: 48 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      life: 0,
+      max: 0,
+      color: "#fff",
+      size: 2,
+    }));
+    this.fills = Array.from({ length: 12 }, () => ({
+      active: false,
+      cells: /** @type {Array<{x:number,y:number}>} */ ([]),
+      color: "#fff",
+      t: 0,
+      duration: 0.35,
+    }));
+    this.pops = Array.from({ length: 16 }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      text: "",
+      color: "#fff",
+      t: 0,
+      duration: 0.8,
+    }));
+    this._burstI = 0;
+    this._fillI = 0;
+    this._popI = 0;
+  }
+
+  refreshMotionPref() {
+    this.reduced = prefersReducedMotion();
+  }
+
+  /**
+   * @param {number} x world cell
+   * @param {number} y
+   * @param {string} color
+   */
+  knockout(x, y, color) {
+    if (this.reduced) return;
+    for (let n = 0; n < 14; n++) {
+      const p = this.bursts[this._burstI++ % this.bursts.length];
+      const a = Math.random() * Math.PI * 2;
+      const s = 40 + Math.random() * 120;
+      p.active = true;
+      p.x = x + 0.5;
+      p.y = y + 0.5;
+      p.vx = Math.cos(a) * s;
+      p.vy = Math.sin(a) * s;
+      p.life = 0;
+      p.max = 0.35 + Math.random() * 0.35;
+      p.color = color;
+      p.size = 2 + Math.random() * 3;
+    }
+  }
+
+  /**
+   * @param {Array<{x:number,y:number}>} cells
+   * @param {string} color
+   */
+  fillSweep(cells, color) {
+    if (this.reduced || !cells.length) return;
+    const f = this.fills[this._fillI++ % this.fills.length];
+    f.active = true;
+    f.cells = cells;
+    f.color = color;
+    f.t = 0;
+    f.duration = Math.min(0.55, 0.18 + cells.length * 0.0009);
+  }
+
+  /**
+   * @param {number} x
+   * @param {number} y
+   * @param {string} text
+   * @param {string} color
+   */
+  scorePop(x, y, text, color) {
+    if (this.reduced) return;
+    const p = this.pops[this._popI++ % this.pops.length];
+    p.active = true;
+    p.x = x + 0.5;
+    p.y = y;
+    p.text = text;
+    p.color = color;
+    p.t = 0;
+    p.duration = 0.85;
+  }
+
+  /** @param {number} dt seconds */
+  update(dt) {
+    if (this.reduced) return;
+    for (let i = 0; i < this.bursts.length; i++) {
+      const p = this.bursts[i];
+      if (!p.active) continue;
+      p.life += dt;
+      p.x += (p.vx * dt) / 60;
+      p.y += (p.vy * dt) / 60;
+      p.vy += 80 * dt;
+      if (p.life >= p.max) p.active = false;
+    }
+    for (let i = 0; i < this.fills.length; i++) {
+      const f = this.fills[i];
+      if (!f.active) continue;
+      f.t += dt;
+      if (f.t >= f.duration) {
+        f.active = false;
+        f.cells = [];
+      }
+    }
+    for (let i = 0; i < this.pops.length; i++) {
+      const p = this.pops[i];
+      if (!p.active) continue;
+      p.t += dt;
+      if (p.t >= p.duration) p.active = false;
+    }
+  }
+}
