@@ -33,6 +33,8 @@ export class MultiplayerSession {
     this._snapTimer = 0;
     this._inputTimer = 0;
     this._lastHostBeat = 0;
+    this._lastSnapTick = -1;
+    this._lastSnapTickAt = 0;
     this._prevOwner = new Uint8Array(CONFIG.cols * CONFIG.rows);
     this._fullGridAt = 0;
     this._lastInput = null;
@@ -398,12 +400,24 @@ export class MultiplayerSession {
 
   _onSnap(payload) {
     if (!payload) return;
-    // Live snaps prove the sender is a real host
-    if (payload.host) {
-      this._silentHosts.delete(payload.host);
-      this.hostId = payload.host;
+    const now = Date.now();
+    // Live snaps prove the sender is a real host — but only if the sim tick advances
+    if (typeof payload.t === "number") {
+      if (payload.t !== this._lastSnapTick) {
+        this._lastSnapTick = payload.t;
+        this._lastSnapTickAt = now;
+        if (payload.host) this._silentHosts.delete(payload.host);
+        this._lastHostBeat = now;
+      } else if (now - this._lastSnapTickAt > NET.hostTimeoutMs) {
+        // Host is broadcasting a frozen tick — treat as silent
+        if (payload.host) this._silentHosts.add(payload.host);
+      } else {
+        this._lastHostBeat = now;
+      }
+    } else {
+      this._lastHostBeat = now;
     }
-    this._lastHostBeat = Date.now();
+    if (payload.host) this.hostId = payload.host;
     // If we thought we were host but someone else is broadcasting, yield
     if (this.isHost && payload.host && payload.host !== this.peerId) {
       this.isHost = false;
