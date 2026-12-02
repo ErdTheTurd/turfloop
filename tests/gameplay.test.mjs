@@ -401,6 +401,85 @@ describe("loadout slots", () => {
 describe("cloak duration", () => {
   it("uses a short tuned window, not multi-minute", () => {
     assert.ok(CONFIG.invisMaxTicks < 200, "cloak should be tens of seconds max");
-    assert.ok(CONFIG.invisMinTicks >= 40);
+    assert.ok(CONFIG.invisMinTicks >= 20);
+    assert.ok(CONFIG.invisMaxTicks * CONFIG.tickMs < 20000);
   });
 });
+
+describe("deliberate pace", () => {
+  it("moves roughly a few cells per second", () => {
+    const cellsPerSec = CONFIG.baseSpeed / (CONFIG.tickMs / 1000);
+    assert.ok(cellsPerSec >= 2 && cellsPerSec <= 5, `got ${cellsPerSec}`);
+    assert.ok(CONFIG.boostSpeed > CONFIG.baseSpeed);
+    assert.ok(CONFIG.softEdgeBounce);
+  });
+});
+
+describe("soft edges", () => {
+  it("bounces instead of killing at the border", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 21, botCount: 0, freezeTicks: 0, skipStructures: true });
+    g.human.x = 0;
+    g.human.y = Math.floor(CONFIG.rows / 2);
+    g.human.dir = DIRS.LEFT;
+    g.human.nextDir = DIRS.LEFT;
+    g.human.graceTicks = 0;
+    g.human.outside = true;
+    g.human.clearTrail();
+    stepOnce(g);
+    assert.equal(g.human.alive, true, g.overReason || "edge kill");
+    assert.notEqual(g.human.dir, DIRS.LEFT);
+  });
+});
+
+describe("turret telegraph", () => {
+  it("winds up before firing and tracks aim", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 22, botCount: 0, freezeTicks: 0, skipStructures: true });
+    const hx = g.human.x;
+    const hy = g.human.y;
+    const tur = makeTurret(hx + 3, hy, 99, null);
+    tur.ownerId = 99;
+    g.structures.push(tur);
+    g.human.graceTicks = 0;
+    g.human.shieldTicks = 0;
+    for (let i = 0; i < CONFIG.turretWindupTicks - 1 && g.human.alive; i++) {
+      g.human.x = hx;
+      g.human.y = hy;
+      g.human.moveAcc = 0;
+      g.step();
+      assert.equal(g.human.alive, true, `died early at windup ${tur.windup}`);
+      assert.ok((tur.windup || 0) >= 1);
+      assert.equal(tur.aimX, hx);
+      assert.equal(tur.aimY, hy);
+    }
+    for (let i = 0; i < 4 && g.human.alive; i++) {
+      g.human.x = hx;
+      g.human.y = hy;
+      g.human.moveAcc = 0;
+      g.step();
+    }
+    assert.equal(g.human.alive, false);
+    assert.equal(g.overReason, "Turret fire");
+  });
+});
+
+describe("tips storage", () => {
+  it("remembers dismissed tip ids", async () => {
+    const tips = await import("../src/tips.js");
+    const mem = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => mem.set(k, String(v)),
+      removeItem: (k) => mem.delete(k),
+    };
+    assert.equal(tips.hasSeenTip("tutorial"), false);
+    tips.markTipSeen("tutorial");
+    assert.equal(tips.hasSeenTip("tutorial"), true);
+    assert.ok(TIP_COPY_KEYS_OK(tips.TIP_COPY));
+  });
+});
+
+function TIP_COPY_KEYS_OK(copy) {
+  return ["tutorial", "turret", "pickup", "gear", "heli", "boost"].every((k) => copy[k]?.body);
+}

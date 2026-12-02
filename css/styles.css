@@ -777,7 +777,61 @@ body {
 
 .panel-shop {
   max-height: min(86vh, 720px);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 0;
+  overflow: hidden;
+}
+
+.shop-scroll {
   overflow: auto;
+  flex: 1 1 auto;
+  padding-bottom: 20px;
+  min-height: 0;
+}
+
+.shop-footer {
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  margin: 0 -4px;
+  padding: 14px 4px 16px;
+  background: linear-gradient(180deg, rgba(28, 36, 46, 0), #1c242e 22%);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  z-index: 2;
+}
+
+.tip-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  background: rgba(10, 14, 20, 0.55);
+  padding: 20px;
+}
+
+.tip-overlay.hidden {
+  display: none;
+}
+
+.tip-card {
+  width: min(420px, 100%);
+  background: #1c242e;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px 20px 18px;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+}
+
+.tip-card h2 {
+  margin: 0 0 8px;
+  font-family: var(--font-brand);
+  font-size: 1.45rem;
+}
+
+.inv-slot[title] {
+  position: relative;
 }
 
 .mode-row {
@@ -814,9 +868,8 @@ body {
 .shop-list {
   display: grid;
   gap: 8px;
-  margin: 14px 0 18px;
-  max-height: 46vh;
-  overflow: auto;
+  margin: 14px 0 8px;
+  overflow: visible;
 }
 
 .shop-item {
@@ -834,6 +887,15 @@ body {
   width: 22px;
   height: 22px;
   border-radius: 6px;
+}
+
+.shop-swatch.shop-icon {
+  display: grid;
+  place-items: center;
+  background: #2a3544;
+  color: #e8eef5;
+  font-size: 0.85rem;
+  line-height: 1;
 }
 
 .shop-meta {

@@ -33,9 +33,20 @@ export class Effects {
       t: 0,
       duration: 0.8,
     }));
+    this.lasers = Array.from({ length: 10 }, () => ({
+      active: false,
+      x0: 0,
+      y0: 0,
+      x1: 0,
+      y1: 0,
+      color: "#ff8a5c",
+      t: 0,
+      duration: 0.28,
+    }));
     this._burstI = 0;
     this._fillI = 0;
     this._popI = 0;
+    this._laserI = 0;
   }
 
   refreshMotionPref() {
@@ -49,6 +60,7 @@ export class Effects {
       this.fills[i].cells = [];
     }
     for (let i = 0; i < this.pops.length; i++) this.pops[i].active = false;
+    for (let i = 0; i < this.lasers.length; i++) this.lasers[i].active = false;
   }
 
   /**
@@ -70,6 +82,19 @@ export class Effects {
 
   teleportBurst(x, y, color) {
     this._burst(x, y, color, 10, 50, 160, 0.4);
+  }
+
+  laserShot(x0, y0, x1, y1, color = "#ff8a5c") {
+    const L = this.lasers[this._laserI++ % this.lasers.length];
+    L.active = true;
+    L.x0 = x0 + 0.5;
+    L.y0 = y0 + 0.5;
+    L.x1 = x1 + 0.5;
+    L.y1 = y1 + 0.5;
+    L.color = color;
+    L.t = 0;
+    L.duration = this.reduced ? 0.12 : 0.32;
+    if (!this.reduced) this._burst(x1, y1, color, 5, 30, 90, 0.25);
   }
 
   _burst(x, y, color, count, sMin, sMax, life) {
@@ -153,6 +178,12 @@ export class Effects {
       if (!p.active) continue;
       p.t += dt;
       if (p.t >= p.duration) p.active = false;
+    }
+    for (let i = 0; i < this.lasers.length; i++) {
+      const L = this.lasers[i];
+      if (!L.active) continue;
+      L.t += dt;
+      if (L.t >= L.duration) L.active = false;
     }
   }
 }

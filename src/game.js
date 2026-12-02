@@ -550,6 +550,26 @@ export class Game {
     }
   }
 
+  /** Progress cue while a living player's trail surrounds a turret cell. */
+  _updateTurretCaptureProgress() {
+    for (const s of this.structures) {
+      if (s.kind !== "turret") continue;
+      let best = 0;
+      for (const p of this.players) {
+        if (!p.alive || !p.outside || p.flying || p.trailCore.length < 4) continue;
+        if (s.ownerId === p.territoryId) continue;
+        // Count distinct trail-core cells in a 3-radius around the turret
+        let near = 0;
+        const need = 8;
+        for (const c of p.trailCore) {
+          if (Math.abs(c.x - s.x) <= 3 && Math.abs(c.y - s.y) <= 3) near++;
+        }
+        best = Math.max(best, Math.min(1, near / need));
+      }
+      s.captureProgress = best;
+    }
+  }
+
   _tickStructures() {
     // Sentries
     for (let i = this.structures.length - 1; i >= 0; i--) {
@@ -574,26 +594,34 @@ export class Game {
       }
     }
 
-    // Turrets — wind-up then fire at one head/trail in range
+    // Capture progress: trail wrapping an unowned/enemy turret
+    this._updateTurretCaptureProgress();
+
+    // Turrets — wind-up telegraph, aim line, then visible shot
     for (const s of this.structures) {
       if (s.kind !== "turret" || s.ownerId == null) continue;
       let target = null;
+      let aimX = s.x;
+      let aimY = s.y;
       let tKey = null;
       for (const o of this.players) {
         if (!o.alive || o.flying) continue;
         if (o.territoryId === s.ownerId) continue;
         if (this.mode === "team" && o.team && o.team === s.team) continue;
         if (o.graceTicks > 0 || o.shielded) continue;
-        if (o.landVulnTicks <= 0 && o.flying) continue;
         const dh = Math.hypot(o.x - s.x, o.y - s.y);
         if (dh <= CONFIG.turretRange) {
           target = o;
+          aimX = o.x;
+          aimY = o.y;
           tKey = o.y * CONFIG.cols + o.x;
           break;
         }
         for (const c of o.trail) {
           if (Math.hypot(c.x - s.x, c.y - s.y) <= CONFIG.turretRange) {
             target = o;
+            aimX = c.x;
+            aimY = c.y;
             tKey = c.y * CONFIG.cols + c.x;
             break;
           }
@@ -603,8 +631,12 @@ export class Game {
       if (!target) {
         s.windup = 0;
         s.targetKey = null;
+        s.aimX = s.x;
+        s.aimY = s.y;
         continue;
       }
+      s.aimX = aimX;
+      s.aimY = aimY;
       if (s.targetKey !== tKey) {
         s.targetKey = tKey;
         s.windup = 1;
@@ -612,6 +644,7 @@ export class Game {
         s.windup = (s.windup || 0) + 1;
       }
       if ((s.windup || 0) >= CONFIG.turretWindupTicks) {
+        this.effects.laserShot?.(s.x, s.y, aimX, aimY, "#ff8a5c");
         this.kill(target, null, "turret");
         this.effects.knockout(target.x, target.y, "#e8897c");
         s.windup = 0;
@@ -715,8 +748,17 @@ export class Game {
       const ny = p.y + p.dir.y;
 
       if (!this.grid.inBounds(nx, ny)) {
-        if (p.graceTicks > 0 || (p.isHuman && this.humanEdgeForgiveLeft > 0)) {
-          if (p.isHuman && p.graceTicks <= 0) this.humanEdgeForgiveLeft--;
+        // Soft edge: prefer bounce over death at the slower pace
+        const canForgive =
+          CONFIG.softEdgeBounce ||
+          p.graceTicks > 0 ||
+          p.flying ||
+          (p.isHuman && this.humanEdgeForgiveLeft > 0) ||
+          p.isBot;
+        if (canForgive) {
+          if (p.isHuman && p.graceTicks <= 0 && !p.flying && this.humanEdgeForgiveLeft > 0) {
+            this.humanEdgeForgiveLeft--;
+          }
           const safe = faceSafe(p, this.grid);
           p.dir = safe;
           p.nextDir = safe;
@@ -852,7 +894,13 @@ export class Game {
       );
       for (const c of ringCells) this._claimCells.push(c);
     }
-    captureTurretsInTerritory(this.structures, this.grid, p.territoryId, p.team);
+    const captured = captureTurretsInTerritory(this.structures, this.grid, p.territoryId, p.team);
+    if (captured > 0) {
+      this.effects.scorePop(p.x, p.y, "TURRET", "#ffe066");
+      for (const s of this.structures) {
+        if (s.kind === "turret" && s.ownerId === p.territoryId) s.captureProgress = 0;
+      }
+    }
     p.clearTrail();
     p.justClaimed = gained + extra;
     const fx = this._claimCells.slice(0, Math.min(280, this._claimCells.length));

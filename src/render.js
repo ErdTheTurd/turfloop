@@ -288,7 +288,7 @@ export class Renderer {
     }
 
     // Structures (turrets / sentries / walls / mines)
-    this._drawStructures(ctx, cell, structures, focus, detectorRange, now, effects.reduced);
+    this._drawStructures(ctx, cell, structures, focus, detectorRange, now, effects.reduced, fillById);
 
     // Pickups
     for (const pk of pickups) {
@@ -332,7 +332,7 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
-    // Trails
+    // Trails — soft rounded beads with rim
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive || !p.trail.length) continue;
@@ -340,18 +340,27 @@ export class Renderer {
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         const pulse = effects.reduced
-          ? 0.88
-          : 0.72 + 0.28 * Math.sin((t + now * 0.01) * 0.35);
-        ctx.globalAlpha = p.effectivelyInvisible ? pulse * 0.55 : pulse;
-        const pad = cell * 0.14;
-        roundRect(ctx, c.x * cell + pad, c.y * cell + pad, cell - pad * 2, cell - pad * 2, cell * 0.16);
+          ? 0.9
+          : 0.78 + 0.22 * Math.sin((t + now * 0.01) * 0.35);
+        ctx.globalAlpha = p.effectivelyInvisible ? pulse * 0.5 : pulse;
+        const pad = cell * 0.16;
+        const bx = c.x * cell + pad;
+        const by = c.y * cell + pad;
+        const bw = cell - pad * 2;
+        ctx.fillStyle = "rgba(10,14,20,0.18)";
+        roundRect(ctx, bx + 1, by + 1.5, bw, bw, cell * 0.18);
+        ctx.fill();
+        roundRect(ctx, bx, by, bw, bw, cell * 0.18);
         ctx.fillStyle = p.skin.trail;
         ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
       }
       ctx.globalAlpha = 1;
     }
 
-    // Heads + name tags
+    // Heads + name tags — shaded discs
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive) continue;
@@ -360,17 +369,17 @@ export class Renderer {
       const y = p.y * cell;
       const cx = x + cell / 2;
       const cy = y + cell / 2;
-      const r = cell * (p.flying ? 0.5 : 0.42);
+      const r = cell * (p.flying ? 0.5 : 0.44);
 
       ctx.beginPath();
-      ctx.arc(cx, cy + 1.5, r + 1.2, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(10,14,20,0.32)";
+      ctx.arc(cx, cy + 2, r + 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(10,14,20,0.38)";
       ctx.fill();
 
       if (p.flying) {
         ctx.globalAlpha = 0.92;
         ctx.beginPath();
-        ctx.ellipse(cx, cy, r * 1.15, r * 0.55, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy, r * 1.2, r * 0.55, 0, 0, Math.PI * 2);
         ctx.fillStyle = "#2a3340";
         ctx.fill();
         ctx.strokeStyle = "#ffe066";
@@ -379,34 +388,46 @@ export class Renderer {
         ctx.globalAlpha = 1;
       }
 
+      const grad = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.32, r * 0.1, cx, cy, r);
+      grad.addColorStop(0, lighten(p.skin.fill, 0.18));
+      grad.addColorStop(0.55, p.skin.fill);
+      grad.addColorStop(1, darken(p.skin.fill, 0.22));
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = p.skin.fill;
+      ctx.fillStyle = grad;
       ctx.fill();
+
+      const inner = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.25, 0, cx, cy, r * 0.72);
+      inner.addColorStop(0, lighten(p.skin.head, 0.2));
+      inner.addColorStop(1, p.skin.head);
       ctx.beginPath();
-      ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
-      ctx.fillStyle = p.skin.head;
+      ctx.arc(cx, cy, r * 0.7, 0, Math.PI * 2);
+      ctx.fillStyle = inner;
       ctx.fill();
-      ctx.lineWidth = Math.max(2, cell * 0.09);
+
+      ctx.lineWidth = Math.max(2, cell * 0.1);
       ctx.strokeStyle = p.flying
         ? "rgba(255, 224, 102, 0.95)"
         : p === focus
-          ? "rgba(255,255,255,0.92)"
-          : "rgba(255,255,255,0.4)";
+          ? "rgba(255,255,255,0.95)"
+          : "rgba(255,255,255,0.45)";
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.stroke();
 
       // Direction pip
       ctx.beginPath();
-      ctx.arc(cx + p.dir.x * r * 0.48, cy + p.dir.y * r * 0.48, Math.max(2.2, cell * 0.12), 0, Math.PI * 2);
+      ctx.arc(cx + p.dir.x * r * 0.48, cy + p.dir.y * r * 0.48, Math.max(2.4, cell * 0.13), 0, Math.PI * 2);
       ctx.fillStyle = "#f7fafc";
       ctx.fill();
+      ctx.strokeStyle = "rgba(20,26,34,0.35)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
 
       if (p.graceTicks > 0 && !effects.reduced) {
         ctx.beginPath();
         ctx.arc(cx, cy, r + 3 + Math.sin(now * 0.01) * 1.2, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.strokeStyle = "rgba(255,255,255,0.45)";
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -419,6 +440,28 @@ export class Renderer {
         const nearTop = p.y <= 2;
         drawNameTag(ctx, p.name, cx, nearTop ? y + cell + 2 : y - cell * 0.05, p === focus, nearTop);
       }
+    }
+
+    // Laser shots
+    if (effects.lasers) {
+      for (let i = 0; i < effects.lasers.length; i++) {
+        const L = effects.lasers[i];
+        if (!L.active) continue;
+        const a = 1 - L.t / L.duration;
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = L.color;
+        ctx.lineWidth = 3.5 * a + 1;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(L.x0 * cell, L.y0 * cell);
+        ctx.lineTo(L.x1 * cell, L.y1 * cell);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255,255,255,0.7)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.lineCap = "butt";
     }
 
     // Particles
@@ -513,15 +556,23 @@ export class Renderer {
    * @param {number} now
    * @param {boolean} reduced
    */
-  _drawStructures(ctx, cell, structures, focus, detectorRange, now, reduced) {
+  _drawStructures(ctx, cell, structures, focus, detectorRange, now, reduced, fillById = new Map()) {
     const viewerId = focus ? focus.territoryId : null;
     for (const s of structures) {
       if (s.kind === "wall" && s.cells) {
-        ctx.fillStyle = "rgba(40, 52, 64, 0.88)";
         for (const c of s.cells) {
           if (!Number.isFinite(c.x)) continue;
-          roundRect(ctx, c.x * cell + cell * 0.1, c.y * cell + cell * 0.1, cell * 0.8, cell * 0.8, cell * 0.12);
+          const wx = c.x * cell + cell * 0.12;
+          const wy = c.y * cell + cell * 0.12;
+          const ww = cell * 0.76;
+          ctx.fillStyle = "rgba(12, 16, 22, 0.35)";
+          ctx.fillRect(wx + 1.5, wy + 2, ww, ww);
+          roundRect(ctx, wx, wy, ww, ww, cell * 0.1);
+          ctx.fillStyle = "#2c3644";
           ctx.fill();
+          ctx.strokeStyle = "#8fa0b4";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
         }
         continue;
       }
@@ -529,20 +580,25 @@ export class Renderer {
       if (s.kind === "mine") {
         const own = viewerId != null && s.ownerId === viewerId;
         let show = own;
-        let alpha = own ? 0.9 : 0;
+        let alpha = own ? 0.95 : 0;
         if (!own && focus && detectorRange > 0) {
           const d = Math.hypot(s.x - focus.x, s.y - focus.y);
           if (d <= detectorRange) {
             show = true;
-            alpha = 0.2 + 0.45 * (1 - d / detectorRange);
+            alpha = 0.25 + 0.5 * (1 - d / detectorRange);
           }
         }
         if (!show) continue;
+        const mx = s.x * cell + cell / 2;
+        const my = s.y * cell + cell / 2;
         ctx.globalAlpha = alpha;
         ctx.beginPath();
-        ctx.arc(s.x * cell + cell / 2, s.y * cell + cell / 2, cell * 0.28, 0, Math.PI * 2);
+        ctx.arc(mx, my, cell * 0.3, 0, Math.PI * 2);
         ctx.fillStyle = own ? "#9ad7ff" : "#7a8a9a";
         ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
         ctx.globalAlpha = 1;
         continue;
       }
@@ -550,51 +606,140 @@ export class Renderer {
       const cx = s.x * cell + cell / 2;
       const cy = s.y * cell + cell / 2;
       const owned = s.ownerId != null;
-      const color = owned ? (s.team === "blue" ? "#3f73ad" : s.team === "red" ? "#c75245" : "#586878") : "#6a7584";
+      const ownerColor =
+        (owned && fillById.get(s.ownerId)) ||
+        (s.team === "blue" ? "#3f73ad" : s.team === "red" ? "#c75245" : null) ||
+        "#6a7584";
 
       if (s.kind === "turret") {
-        // Always show a readable range ring; stronger when owned / winding up
+        const hostile =
+          !owned || (viewerId != null && s.ownerId !== viewerId);
+        const inRange =
+          focus &&
+          focus.alive &&
+          !focus.flying &&
+          hostile &&
+          Math.hypot(focus.x - s.x, focus.y - s.y) <= CONFIG.turretRange;
+        const accent = owned ? ownerColor : "#e0893a";
+        // Threat fill when inside range
+        if (inRange) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, CONFIG.turretRange * cell, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(255, 96, 54, 0.12)";
+          ctx.fill();
+        }
+        // Range ring — stronger when you're threatened
         ctx.beginPath();
         ctx.arc(cx, cy, CONFIG.turretRange * cell, 0, Math.PI * 2);
-        ctx.strokeStyle = owned ? "rgba(232, 137, 124, 0.38)" : "rgba(80, 92, 108, 0.45)";
-        ctx.lineWidth = 2;
-        if (!reduced) ctx.setLineDash([5, 5]);
+        ctx.strokeStyle = inRange
+          ? "rgba(255, 96, 54, 0.88)"
+          : owned
+            ? "rgba(232, 137, 124, 0.55)"
+            : "rgba(224, 137, 58, 0.7)";
+        ctx.lineWidth = inRange ? 4 : 2.75;
+        if (!reduced) ctx.setLineDash(inRange ? [] : [7, 5]);
         ctx.stroke();
         ctx.setLineDash([]);
+
+        // Capture progress arc (while looping around)
+        const cap = s.captureProgress || 0;
+        if (cap > 0.05) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, cell * 1.05, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cap);
+          ctx.strokeStyle = "rgba(110, 212, 154, 0.95)";
+          ctx.lineWidth = 4.5;
+          ctx.stroke();
+        }
+
+        // Aim line + wind-up pulse
         if (owned && (s.windup || 0) > 0) {
           const t = Math.min(1, (s.windup || 0) / CONFIG.turretWindupTicks);
-          ctx.beginPath();
-          ctx.arc(cx, cy, CONFIG.turretRange * cell * (0.55 + 0.45 * t), 0, Math.PI * 2);
+          const ax = (s.aimX + 0.5) * cell;
+          const ay = (s.aimY + 0.5) * cell;
           ctx.strokeStyle = `rgba(255, 120, 80, ${0.4 + 0.55 * t})`;
+          ctx.lineWidth = 2.5 + t * 2.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(ax, ay);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(cx, cy, CONFIG.turretRange * cell * (0.4 + 0.6 * t), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 90, 50, ${0.3 + 0.5 * t})`;
           ctx.lineWidth = 3.5;
           ctx.stroke();
         }
-        // Body — larger + amber lip so neutrals aren't "map dust"
+
+        // Turret body — distinct tower silhouette
+        const bodyR = cell * 0.62;
+        ctx.fillStyle = "rgba(10,14,20,0.4)";
         ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.48, 0, Math.PI * 2);
-        ctx.fillStyle = owned ? color : "#5a6574";
+        ctx.arc(cx + 1.5, cy + 2.5, bodyR, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = owned ? "#ffe066" : "#c9d2db";
-        ctx.lineWidth = Math.max(2.5, cell * 0.12);
+
+        // Hexagonal base plate feel
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (Math.PI / 3) * i - Math.PI / 6;
+          const px = cx + Math.cos(a) * bodyR;
+          const py = cy + Math.sin(a) * bodyR;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = owned ? ownerColor : "#3a2a1c";
+        ctx.fill();
+        ctx.strokeStyle = owned ? lighten(ownerColor, 0.35) : "#f0b35a";
+        ctx.lineWidth = Math.max(2.5, cell * 0.14);
         ctx.stroke();
-        ctx.fillStyle = "#141a22";
+
+        // Barrel housing
         ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.18, 0, Math.PI * 2);
+        ctx.arc(cx, cy, bodyR * 0.55, 0, Math.PI * 2);
+        ctx.fillStyle = owned ? darken(ownerColor, 0.32) : "#1a1410";
         ctx.fill();
-        ctx.fillStyle = owned ? "#ffe066" : "#eaf0f6";
-        ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.08, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (s.kind === "sentry") {
-        ctx.beginPath();
-        ctx.arc(cx, cy, cell * 0.32, 0, Math.PI * 2);
-        ctx.fillStyle = color;
-        ctx.fill();
-        ctx.strokeStyle = "#ff8fab";
+        ctx.strokeStyle = accent;
         ctx.lineWidth = 2;
         ctx.stroke();
+
+        // Barrel aimed at target or idle scan
+        const ang =
+          owned && (s.windup || 0) > 0
+            ? Math.atan2((s.aimY + 0.5) * cell - cy, (s.aimX + 0.5) * cell - cx)
+            : reduced
+              ? 0
+              : Math.sin(now * 0.001 + s.id) * 0.55;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(ang);
+        ctx.fillStyle = "#121820";
+        ctx.fillRect(0, -cell * 0.14, cell * 0.62, cell * 0.28);
+        ctx.fillStyle = owned ? "#ffe066" : "#ffb14a";
+        ctx.fillRect(cell * 0.42, -cell * 0.08, cell * 0.28, cell * 0.16);
+        ctx.restore();
+
+        // Center gem / warning eye
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.14, 0, Math.PI * 2);
+        ctx.fillStyle = owned ? "#fff3c4" : "#ffd089";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.06, 0, Math.PI * 2);
+        ctx.fillStyle = owned ? darken(ownerColor, 0.15) : "#c45a18";
+        ctx.fill();
+      } else if (s.kind === "sentry") {
+        ctx.fillStyle = "rgba(10,14,20,0.3)";
+        ctx.beginPath();
+        ctx.arc(cx + 1, cy + 2, cell * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.36, 0, Math.PI * 2);
+        ctx.fillStyle = ownerColor;
+        ctx.fill();
+        ctx.strokeStyle = "#ff8fab";
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
         const z = s.zaps || 0;
-        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.fillStyle = "rgba(255,255,255,0.9)";
         ctx.font = `700 ${Math.max(9, cell * 0.32)}px Outfit, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -617,16 +762,21 @@ export class Renderer {
 function paintOwnedCell(ctx, x, y, cell, fill, lip, cloaked = false) {
   const px = x * cell;
   const py = y * cell;
-  // Cloaked land stays fully opaque for the owner — dashed rim marks the cloak
+  // Soft depth under the tile
+  ctx.fillStyle = ARENA.shadow || "rgba(18, 26, 36, 0.16)";
+  ctx.fillRect(px + 1.5, py + 2, cell + 0.5, cell + 0.5);
   ctx.fillStyle = fill;
   ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
   const lipW = Math.max(2, cell * 0.16);
   ctx.fillStyle = lip;
   ctx.fillRect(px, py + cell - lipW, cell + 0.5, lipW);
   ctx.fillRect(px + cell - lipW, py, lipW, cell + 0.5);
-  ctx.fillStyle = "rgba(255,255,255,0.14)";
-  ctx.fillRect(px, py, cell + 0.5, Math.max(1.5, cell * 0.1));
-  ctx.fillRect(px, py, Math.max(1.2, cell * 0.08), cell + 0.5);
+  // Top-left highlight for carved-tile feel
+  ctx.fillStyle = "rgba(255,255,255,0.2)";
+  ctx.fillRect(px, py, cell + 0.5, Math.max(1.5, cell * 0.12));
+  ctx.fillRect(px, py, Math.max(1.2, cell * 0.09), cell + 0.5);
+  ctx.fillStyle = "rgba(0,0,0,0.08)";
+  ctx.fillRect(px + cell * 0.55, py + cell * 0.55, cell * 0.45, cell * 0.45);
   if (cloaked) {
     ctx.strokeStyle = "rgba(181, 155, 255, 0.85)";
     ctx.lineWidth = Math.max(1.5, cell * 0.1);
@@ -697,6 +847,16 @@ function darken(hex, amount) {
   const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
   if (!m) return hex;
   const ch = (i) => Math.max(0, Math.min(255, Math.round(parseInt(m[i], 16) * (1 - amount))));
+  return `#${ch(1).toString(16).padStart(2, "0")}${ch(2).toString(16).padStart(2, "0")}${ch(3).toString(16).padStart(2, "0")}`;
+}
+
+function lighten(hex, amount) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const ch = (i) => {
+    const v = parseInt(m[i], 16);
+    return Math.max(0, Math.min(255, Math.round(v + (255 - v) * amount)));
+  };
   return `#${ch(1).toString(16).padStart(2, "0")}${ch(2).toString(16).padStart(2, "0")}${ch(3).toString(16).padStart(2, "0")}`;
 }
 

@@ -2,15 +2,15 @@ import { CONFIG } from "./config.js";
 
 /** @typedef {"shield"|"invis"|"speed"|"magnet"|"freeze"|"paint"|"teleport"} PowerUpType */
 
-/** @type {Record<PowerUpType, { id: PowerUpType, label: string, icon: string, color: string, weight: number }>} */
+/** @type {Record<PowerUpType, { id: PowerUpType, label: string, icon: string, color: string, weight: number, desc: string }>} */
 export const POWERUP_DEFS = {
-  shield: { id: "shield", label: "Shield", icon: "🛡", color: "#7ec8e3", weight: 14 },
-  invis: { id: "invis", label: "Cloak", icon: "👁", color: "#b59bff", weight: 8 },
-  speed: { id: "speed", label: "Swift", icon: "⚡", color: "#ffe066", weight: 14 },
-  magnet: { id: "magnet", label: "Magnet", icon: "◎", color: "#ff8fab", weight: 12 },
-  freeze: { id: "freeze", label: "Freeze", icon: "❄", color: "#9ad7ff", weight: 10 },
-  paint: { id: "paint", label: "Paint", icon: "●", color: "#58c985", weight: 14 },
-  teleport: { id: "teleport", label: "Warp", icon: "✦", color: "#f0c36a", weight: 8 },
+  shield: { id: "shield", label: "Shield", icon: "🛡", color: "#7ec8e3", weight: 14, desc: "Ignore one lethal hit." },
+  invis: { id: "invis", label: "Cloak", icon: "👁", color: "#b59bff", weight: 8, desc: "Hide trail + fresh claims briefly." },
+  speed: { id: "speed", label: "Swift", icon: "⚡", color: "#ffe066", weight: 14, desc: "Move faster for a short window." },
+  magnet: { id: "magnet", label: "Magnet", icon: "◎", color: "#ff8fab", weight: 12, desc: "Next claim expands one ring." },
+  freeze: { id: "freeze", label: "Freeze", icon: "❄", color: "#9ad7ff", weight: 10, desc: "Slow nearby foes; harden your trail." },
+  paint: { id: "paint", label: "Paint", icon: "●", color: "#58c985", weight: 14, desc: "Splash-claim a small blob." },
+  teleport: { id: "teleport", label: "Warp", icon: "✦", color: "#f0c36a", weight: 8, desc: "Aim and jump; clears your trail." },
 };
 
 export const POWERUP_TYPES = /** @type {PowerUpType[]} */ (Object.keys(POWERUP_DEFS));

@@ -37,6 +37,10 @@ export function makeTurret(x, y, ownerId = null, team = null) {
     team,
     windup: 0,
     targetKey: null,
+    aimX: x,
+    aimY: y,
+    /** 0..1 while a living player is enclosing this turret with a trail */
+    captureProgress: 0,
   };
 }
 
