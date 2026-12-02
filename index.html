@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#2a3340" />
-  <meta name="description" content="Loopr — claim loops, cut trails, own the grid." />
+  <meta name="theme-color" content="#E8E2D6" />
+  <meta name="description" content="Loopr: claim loops, cut trails, own the grid." />
   <meta property="og:title" content="Loopr" />
-  <meta property="og:description" content="Loopr — claim loops, cut trails, own the grid." />
+  <meta property="og:description" content="Loopr: claim loops, cut trails, own the grid." />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
   <meta name="twitter:title" content="Loopr" />
-  <meta name="twitter:description" content="Loopr — claim loops, cut trails, own the grid." />
+  <meta name="twitter:description" content="Loopr: claim loops, cut trails, own the grid." />
   <title>Loopr</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Source+Sans+3:wght@400;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/styles.css" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232a3340'/%3E%3Cpath d='M9 8h4.2v12.2H23V24H9V8z' fill='%2358c27d'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232F9E62'/%3E%3Crect x='0' y='20' width='32' height='12' rx='0' fill='%231F7A48'/%3E%3Ccircle cx='11' cy='13' r='3' fill='%23fff'/%3E%3Ccircle cx='21' cy='13' r='3' fill='%23fff'/%3E%3Ccircle cx='12' cy='13.5' r='1.4' fill='%232A2620'/%3E%3Ccircle cx='22' cy='13.5' r='1.4' fill='%232A2620'/%3E%3C/svg%3E" />
 </head>
 <body>
   <div id="app">
@@ -24,7 +24,9 @@
 
     <div id="hud" class="hidden" aria-live="polite">
       <div class="hud-top">
-        <div class="brand-mark" aria-label="Loopr"><span class="brand-tile" aria-hidden="true"></span>Loopr</div>
+        <div class="brand-mark" aria-label="Loopr">
+          <span class="brand-mark-text">L<span class="brand-mark-o-wrap"><span class="brand-mark-o-fill" aria-hidden="true"></span><span class="brand-mark-o-letter">o</span></span>opr</span>
+        </div>
         <div class="hud-right">
           <canvas id="minimap" width="132" height="132" aria-label="Minimap"></canvas>
           <div class="lb-wrap">
@@ -46,6 +48,7 @@
       </div>
 
       <div id="gear-bar" class="gear-bar" aria-label="Deployable gear"></div>
+      <div id="pickup-toast" class="pickup-toast hidden" aria-live="polite"></div>
       <div id="inventory" class="inventory" aria-label="Power-up inventory"></div>
 
       <div class="hud-hint" id="hud-hint">Arrows / WASD to steer · Space to boost</div>
@@ -64,45 +67,71 @@
     <button type="button" id="btn-boost" class="boost-btn hidden" aria-label="Boost">BOOST</button>
 
     <div id="overlay" class="overlay">
-      <section id="screen-title" class="panel panel-title">
-        <p class="eyebrow">Territory claiming</p>
-        <h1 class="logo">Loopr</h1>
-        <p class="tagline">Leave your land. Draw a loop. Take the turf.</p>
-        <label class="nick-field">
-          <span>Nickname</span>
-          <input id="nickname" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="You" />
-        </label>
-        <div class="mode-row" role="group" aria-label="Game mode">
-          <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual">Individual</button>
-          <button type="button" class="mode-btn" data-mode="team" id="mode-team">Team</button>
+      <section id="screen-title" class="lobby" aria-label="Loopr lobby">
+        <div class="lobby-top">
+          <h1 class="wordmark" aria-label="Loopr">
+            <span class="wm-text">L<span class="wm-o-wrap"><span class="wm-o-fill" aria-hidden="true"></span><span class="wm-o-letter">o</span></span>opr</span>
+          </h1>
+          <button type="button" id="btn-howto" class="howto-btn" aria-expanded="false" aria-controls="howto-panel" title="How to play">?</button>
         </div>
-        <div class="actions actions-main">
-          <button type="button" id="btn-play" class="btn btn-primary">Play</button>
-          <button type="button" id="btn-shop" class="btn btn-shop">Shop</button>
+
+        <div id="howto-panel" class="howto-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="howto-heading">
+          <div class="howto-sheet-inner">
+            <h2 id="howto-heading">How to play</h2>
+            <ol class="howto-steps">
+              <li>
+                <span class="howto-ico" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><rect x="6" y="6" width="16" height="16" rx="3" fill="#2F9E62"/><path d="M22 14h14v4H22z" fill="#2F9E62"/><circle cx="38" cy="16" r="4" fill="#2F9E62"/></svg>
+                </span>
+                <span><strong>Leave</strong> your land to draw a trail.</span>
+              </li>
+              <li>
+                <span class="howto-ico" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><path d="M10 24h8v-8h12v8h8v12H10z" fill="none" stroke="#2F9E62" stroke-width="4" stroke-linejoin="round"/><rect x="18" y="24" width="12" height="12" fill="#6BC992"/></svg>
+                </span>
+                <span><strong>Loop</strong> around empty turf.</span>
+              </li>
+              <li>
+                <span class="howto-ico" aria-hidden="true">
+                  <svg viewBox="0 0 48 48"><rect x="8" y="8" width="32" height="32" rx="4" fill="#6BC992"/><rect x="18" y="18" width="12" height="12" rx="3" fill="#2F9E62"/></svg>
+                </span>
+                <span><strong>Return</strong> home to claim the fill.</span>
+              </li>
+            </ol>
+            <button type="button" id="btn-howto-close" class="btn btn-ghost">Got it</button>
+          </div>
         </div>
-        <div class="coin-chip" aria-live="polite">
-          <span class="coin-glyph" aria-hidden="true"></span>
-          <strong id="coin-count">0</strong>
-          <span class="coin-chip-label">coins</span>
+
+        <div class="lobby-stack">
+          <label class="nick-field">
+            <span class="visually-hidden">Your name</span>
+            <input id="nickname" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Your name" />
+          </label>
+
+          <div class="mode-seg" role="group" aria-label="Game mode">
+            <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual">Individual</button>
+            <button type="button" class="mode-btn" data-mode="team" id="mode-team">Team</button>
+          </div>
+
+          <div class="lobby-actions">
+            <button type="button" id="btn-play" class="btn btn-play">Play</button>
+            <button type="button" id="btn-shop" class="btn btn-shop">
+              <span class="coin-glyph" aria-hidden="true"></span>
+              <span>Shop</span>
+              <strong id="coin-count">0</strong>
+            </button>
+          </div>
+
+          <p class="playing-line" id="playing-line"><span id="online-count">0</span> playing</p>
+          <p class="lobby-tip" id="lobby-tip" aria-live="polite"></p>
+          <p class="net-line visually-hidden" id="net-status">Connecting…</p>
         </div>
-        <p class="online-line" id="online-line">Online: <strong id="online-count">…</strong> · <span id="net-status">Connecting…</span></p>
-        <details class="howto-panel" id="howto-panel">
-          <summary>How to play</summary>
-          <div class="howto-body" id="howto-body"></div>
-        </details>
-        <p class="lobby-tip" id="lobby-tip" aria-live="polite"></p>
-        <ul class="how">
-          <li>Hold Space (or BOOST) for a fast, wide trail — claims stay thin.</li>
-          <li>Pick up power-ups and activate them with 1–5 (or tap slots).</li>
-          <li>Score is the share of the map you (or your team) own.</li>
-        </ul>
       </section>
 
       <section id="screen-shop" class="panel panel-shop hidden" role="dialog" aria-modal="true" aria-labelledby="shop-heading">
         <div class="shop-scroll">
           <div class="shop-header">
             <div>
-              <p class="eyebrow">Earn by playing</p>
               <h2 id="shop-heading" class="shop-title">Shop</h2>
             </div>
             <div class="coin-chip coin-chip-shop" aria-live="polite">
@@ -111,7 +140,7 @@
               <span class="coin-chip-label">coins</span>
             </div>
           </div>
-          <p class="tagline shop-tagline">Spend coins from rounds you play. Local only — nothing leaves this device.</p>
+          <p class="tagline shop-tagline">Spend coins from rounds you play. Local only.</p>
           <div class="shop-tabs" role="tablist" aria-label="Shop categories">
             <button type="button" class="shop-tab is-active" data-tab="cosmetics" role="tab" aria-selected="true">Looks</button>
             <button type="button" class="shop-tab" data-tab="gear" role="tab" aria-selected="false">Gear</button>
@@ -119,7 +148,6 @@
             <button type="button" class="shop-tab" data-tab="loadout" role="tab" aria-selected="false">Loadout</button>
           </div>
           <div id="shop-list" class="shop-list" role="list"></div>
-          <!-- Real-money slot reserved for a later optional path; never rendered. -->
           <div id="shop-iap-slot" class="shop-iap-slot" hidden data-hook="realMoneyPurchaseHook"></div>
         </div>
         <div class="shop-footer actions">
@@ -128,7 +156,6 @@
       </section>
 
       <section id="screen-over" class="panel panel-over hidden">
-        <p class="eyebrow">Round over</p>
         <h2 id="over-title">Knocked out</h2>
         <p id="over-sub" class="tagline"></p>
         <div id="over-stats" class="over-stats"></div>
@@ -140,8 +167,11 @@
           <ul class="coin-breakdown" id="coin-breakdown"></ul>
         </div>
         <div class="actions actions-over">
-          <button type="button" id="btn-again" class="btn btn-primary">Play again</button>
-          <button type="button" id="btn-over-shop" class="btn btn-shop">Shop</button>
+          <button type="button" id="btn-again" class="btn btn-play">Play again</button>
+          <button type="button" id="btn-over-shop" class="btn btn-shop">
+            <span class="coin-glyph" aria-hidden="true"></span>
+            Shop
+          </button>
           <button type="button" id="btn-menu" class="btn btn-ghost">Menu</button>
         </div>
       </section>

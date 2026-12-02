@@ -31,6 +31,8 @@ export class Renderer {
     /** @type {Map<number, string>} */
     this._lipById = new Map();
     this._lastViewerId = null;
+    /** @type {Map<string, HTMLCanvasElement|OffscreenCanvas>} flat head bodies by color+hat */
+    this._headBodies = new Map();
   }
 
   resize() {
@@ -326,11 +328,11 @@ export class Renderer {
     ctx.lineWidth = Math.max(5, cell * 0.28);
     ctx.strokeRect(-2, -2, aw + 4, ah + 4);
 
-    // Near-edge warning bands on the arena itself
+    // Near-edge warning bands — drawn under structures/trails/heads
     if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells && !effects.reduced) {
       const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
-      const pulse = 0.18 + 0.28 * urgency * (0.55 + 0.45 * Math.sin(now * 0.014));
-      ctx.fillStyle = `rgba(224, 169, 59, ${pulse.toFixed(3)})`;
+      const pulse = 0.16 + 0.24 * urgency * (0.55 + 0.45 * Math.sin(now * 0.014));
+      ctx.fillStyle = `rgba(212, 160, 60, ${pulse.toFixed(3)})`;
       const band = cell * (1.05 + 0.35 * urgency);
       if (focus.x <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, band, ah);
       if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells) ctx.fillRect(aw - band, 0, band, ah);
@@ -395,6 +397,7 @@ export class Renderer {
       const sideB = { x: p.x + p.dir.y, y: p.y - p.dir.x };
       // Static trail alpha — per-bead sin() was a measurable GC/CPU cost
       const baseA = p.effectivelyInvisible ? 0.42 : 0.9;
+      const lipColor = darken(p.skin.trail, 0.18);
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         ctx.globalAlpha = baseA;
@@ -409,20 +412,17 @@ export class Renderer {
         const bx = gx * cell + pad;
         const by = gy * cell + pad;
         const bw = cell - pad * 2;
-        ctx.fillStyle = "rgba(10,14,20,0.18)";
-        roundRect(ctx, bx + 1, by + 1.5, bw, bw, cell * 0.18);
-        ctx.fill();
-        roundRect(ctx, bx, by, bw, bw, cell * 0.18);
+        roundRect(ctx, bx, by, bw, bw, cell * 0.16);
         ctx.fillStyle = p.skin.trail;
         ctx.fill();
-        ctx.strokeStyle = "rgba(255,255,255,0.28)";
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        // Flat lip, no glossy rim
+        ctx.fillStyle = lipColor;
+        ctx.fillRect(bx, by + bw - Math.max(2, cell * 0.12), bw, Math.max(2, cell * 0.12));
       }
       ctx.globalAlpha = 1;
     }
 
-    // Heads + name tags — shaded discs (drawX/drawY = constant-rate glide)
+    // Heads + name tags — flat block characters (drawX/drawY = constant-rate glide)
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive) continue;
@@ -433,68 +433,8 @@ export class Renderer {
       const y = dy * cell;
       const cx = x + cell / 2;
       const cy = y + cell / 2;
-      const r = cell * (p.flying ? 0.5 : 0.44);
 
-      ctx.beginPath();
-      ctx.arc(cx, cy + 2, r + 1.4, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(10,14,20,0.38)";
-      ctx.fill();
-
-      if (p.flying) {
-        ctx.globalAlpha = 0.92;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, r * 1.2, r * 0.55, 0, 0, Math.PI * 2);
-        ctx.fillStyle = "#2a3340";
-        ctx.fill();
-        ctx.strokeStyle = "#ffe066";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
-
-      const grad = ctx.createRadialGradient(cx - r * 0.28, cy - r * 0.32, r * 0.1, cx, cy, r);
-      grad.addColorStop(0, lighten(p.skin.fill, 0.18));
-      grad.addColorStop(0.55, p.skin.fill);
-      grad.addColorStop(1, darken(p.skin.fill, 0.22));
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      const inner = ctx.createRadialGradient(cx - r * 0.2, cy - r * 0.25, 0, cx, cy, r * 0.72);
-      inner.addColorStop(0, lighten(p.skin.head, 0.2));
-      inner.addColorStop(1, p.skin.head);
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * 0.7, 0, Math.PI * 2);
-      ctx.fillStyle = inner;
-      ctx.fill();
-
-      ctx.lineWidth = Math.max(2, cell * 0.1);
-      ctx.strokeStyle = p.flying
-        ? "rgba(255, 224, 102, 0.95)"
-        : p === focus
-          ? "rgba(255,255,255,0.95)"
-          : "rgba(255,255,255,0.45)";
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      // Direction pip
-      ctx.beginPath();
-      ctx.arc(cx + p.dir.x * r * 0.48, cy + p.dir.y * r * 0.48, Math.max(2.4, cell * 0.13), 0, Math.PI * 2);
-      ctx.fillStyle = "#f7fafc";
-      ctx.fill();
-      ctx.strokeStyle = "rgba(20,26,34,0.35)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      if (p.graceTicks > 0 && !effects.reduced) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 3 + Math.sin(now * 0.01) * 1.2, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(255,255,255,0.45)";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
+      this._drawBlockHead(ctx, p, cx, cy, cell, now, effects.reduced, p === focus);
 
       const showTag =
         p === focus ||
@@ -542,7 +482,7 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
-    ctx.font = `700 ${Math.max(13, cell * 0.72)}px Outfit, sans-serif`;
+    ctx.font = `800 ${Math.max(13, cell * 0.72)}px Nunito, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     for (let i = 0; i < effects.pops.length; i++) {
@@ -557,18 +497,13 @@ export class Renderer {
 
     ctx.restore();
 
-    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells) {
-      const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
-      const pulse = effects.reduced ? 1 : 0.7 + 0.3 * Math.sin(now * 0.014);
-      const alpha = (0.28 + 0.42 * urgency) * pulse;
-      drawEdgeVignette(ctx, this.viewW, this.viewH, focus, alpha);
-    }
+    // Edge warning stays in-world (under players). No screen-space overlay on top of heads.
 
     if (teleportAim) {
       ctx.fillStyle = "rgba(12,16,22,0.35)";
       ctx.fillRect(0, 0, this.viewW, this.viewH);
       ctx.fillStyle = "#f0c36a";
-      ctx.font = "700 22px Outfit, sans-serif";
+      ctx.font = "800 22px Nunito, sans-serif";
       ctx.textAlign = "center";
       ctx.fillText("Click / tap a destination", this.viewW / 2, 48);
     }
@@ -804,12 +739,148 @@ export class Renderer {
         ctx.stroke();
         const z = s.zaps || 0;
         ctx.fillStyle = "rgba(255,255,255,0.9)";
-        ctx.font = `700 ${Math.max(9, cell * 0.32)}px Outfit, sans-serif`;
+        ctx.font = `800 ${Math.max(9, cell * 0.32)}px Nunito, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(String(CONFIG.sentryMaxZaps - z), cx, cy + 0.5);
       }
     }
+  }
+
+  /**
+   * Flat 2-tone rounded block head with directional eyes.
+   * Body is cached per color+hat; eyes/squash/blink drawn live.
+   */
+  _drawBlockHead(ctx, p, cx, cy, cell, now, reduced, isFocus) {
+    const bodyColor = p.skin.head || p.skin.fill;
+    const shade = darken(bodyColor, 0.22);
+    const hat = p.hat || "none";
+    const size = cell * (p.flying ? 0.98 : 0.94);
+    const squash = reduced ? 0 : p.squash || 0;
+    const gulp = reduced ? 0 : p.gulp || 0;
+    const gulpScale = 1 + Math.sin(Math.min(1, gulp) * Math.PI) * 0.14;
+    const sx = (1 + squash * 0.18) * gulpScale;
+    const sy = (1 - squash * 0.14) * (1 - gulp * 0.08) * gulpScale;
+
+    // Soft ground contact (flat, no glow)
+    ctx.fillStyle = "rgba(42,38,32,0.18)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + size * 0.42, size * 0.38, size * 0.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (p.flying) {
+      ctx.globalAlpha = 0.9;
+      roundRect(ctx, cx - size * 0.55, cy + size * 0.18, size * 1.1, size * 0.28, 6);
+      ctx.fillStyle = "#3a342c";
+      ctx.fill();
+      ctx.strokeStyle = "#d4a03c";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    const body = this._headBodyCanvas(bodyColor, shade, hat);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(sx, sy);
+    const bw = size;
+    ctx.drawImage(body, -bw / 2, -bw / 2, bw, bw);
+
+    // Eyes look toward movement; blink occasionally
+    const cycle = (now + (p.entityId || 1) * 417) % 3200;
+    const blinking = !reduced && cycle > 3050;
+    const lookX = (p.dir?.x || 0) * size * 0.08;
+    const lookY = (p.dir?.y || 0) * size * 0.08;
+    const eyeY = -size * 0.1;
+    const eyeSep = size * 0.22;
+    const eyeR = Math.max(3.2, size * 0.175);
+    if (blinking) {
+      ctx.strokeStyle = "rgba(42,38,32,0.8)";
+      ctx.lineWidth = Math.max(1.8, size * 0.06);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-eyeSep - eyeR * 0.75, eyeY);
+      ctx.lineTo(-eyeSep + eyeR * 0.75, eyeY);
+      ctx.moveTo(eyeSep - eyeR * 0.75, eyeY);
+      ctx.lineTo(eyeSep + eyeR * 0.75, eyeY);
+      ctx.stroke();
+    } else {
+      for (const side of [-1, 1]) {
+        const ex = side * eyeSep + lookX;
+        const ey = eyeY + lookY;
+        ctx.beginPath();
+        ctx.ellipse(ex, ey, eyeR * 1.05, eyeR * 1.12, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#f7f3ea";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(42,38,32,0.2)";
+        ctx.lineWidth = Math.max(1, size * 0.03);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(ex + lookX * 0.4, ey + lookY * 0.4, eyeR * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = "#2a2620";
+        ctx.fill();
+      }
+    }
+
+    if (isFocus) {
+      ctx.strokeStyle = "rgba(42,38,32,0.35)";
+      ctx.lineWidth = Math.max(1.5, size * 0.05);
+      roundRect(ctx, -bw / 2, -bw / 2, bw, bw, bw * 0.22);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    if (p.graceTicks > 0 && !reduced) {
+      const pulse = 1 + Math.sin(now * 0.01) * 0.03;
+      const g = (size * 0.58) * pulse;
+      ctx.strokeStyle = "rgba(42,38,32,0.22)";
+      ctx.lineWidth = 2;
+      roundRect(ctx, cx - g, cy - g, g * 2, g * 2, g * 0.28);
+      ctx.stroke();
+    }
+  }
+
+  /** Pre-render flat body (main + shade + optional hat) once per palette key. */
+  _headBodyCanvas(fill, shade, hat) {
+    const key = `${fill}|${shade}|${hat}`;
+    let c = this._headBodies.get(key);
+    if (c) return c;
+    const S = 64;
+    c = this._makeCanvas(S, S);
+    const g = c.getContext("2d");
+    const pad = 4;
+    const r = 14;
+    roundRect(g, pad, pad, S - pad * 2, S - pad * 2, r);
+    g.fillStyle = fill;
+    g.fill();
+    // Darker bottom band (2-tone flat, no gradient)
+    g.save();
+    roundRect(g, pad, pad, S - pad * 2, S - pad * 2, r);
+    g.clip();
+    g.fillStyle = shade;
+    g.fillRect(pad, S * 0.58, S - pad * 2, S);
+    g.restore();
+    // Crisp edge
+    roundRect(g, pad, pad, S - pad * 2, S - pad * 2, r);
+    g.strokeStyle = "rgba(42,38,32,0.28)";
+    g.lineWidth = 3;
+    g.stroke();
+
+    if (hat === "band") {
+      g.fillStyle = darken(fill, 0.12);
+      g.fillRect(pad + 6, pad + 8, S - pad * 2 - 12, 8);
+      g.fillStyle = lighten(fill, 0.18);
+      g.fillRect(S * 0.42, pad + 2, 10, 8);
+    } else if (hat === "cap") {
+      g.fillStyle = lighten(fill, 0.12);
+      roundRect(g, pad + 8, pad + 2, S - pad * 2 - 16, 14, 6);
+      g.fill();
+      g.fillStyle = shade;
+      g.fillRect(pad + 8, pad + 12, S - pad * 2 - 16, 5);
+    }
+
+    this._headBodies.set(key, c);
+    return c;
   }
 
   /** Convert screen pixel to grid cell under current camera. */
@@ -844,7 +915,7 @@ function paintOwnedCell(ctx, x, y, cell, fill, lip, cloaked = false) {
 
 function drawNameTag(ctx, name, cx, headTop, emphasis, preferBelow = false) {
   const label = String(name || "").slice(0, 12);
-  ctx.font = `${emphasis ? 700 : 600} ${emphasis ? 12 : 11}px Outfit, sans-serif`;
+  ctx.font = `${emphasis ? 800 : 700} ${emphasis ? 12 : 11}px Nunito, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "bottom";
   const tw = ctx.measureText(label).width;
@@ -854,38 +925,13 @@ function drawNameTag(ctx, name, cx, headTop, emphasis, preferBelow = false) {
   const x = cx - w / 2;
   const y = preferBelow ? headTop + 4 : headTop - h - 4;
   roundRect(ctx, x, y, w, h, 6);
-  ctx.fillStyle = emphasis ? "rgba(16, 22, 30, 0.92)" : "rgba(16, 22, 30, 0.78)";
+  ctx.fillStyle = emphasis ? "rgba(42, 38, 32, 0.9)" : "rgba(42, 38, 32, 0.72)";
   ctx.fill();
-  ctx.strokeStyle = emphasis ? "rgba(110, 212, 154, 0.6)" : "rgba(255,255,255,0.14)";
+  ctx.strokeStyle = emphasis ? "rgba(47, 158, 98, 0.7)" : "rgba(247,243,234,0.18)";
   ctx.lineWidth = 1;
   ctx.stroke();
-  ctx.fillStyle = "#f2f5f8";
+  ctx.fillStyle = "#f7f3ea";
   ctx.fillText(label, cx, y + h - 4);
-}
-
-function drawEdgeVignette(ctx, w, h, focus, alpha) {
-  const thick = Math.max(72, Math.min(w, h) * 0.2);
-  const sides = [];
-  if (focus.x <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: thick, y1: 0, rx: 0, ry: 0, rw: thick, rh: h });
-  if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells)
-    sides.push({ x0: w, y0: 0, x1: w - thick, y1: 0, rx: w - thick, ry: 0, rw: thick, rh: h });
-  if (focus.y <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: 0, y1: thick, rx: 0, ry: 0, rw: w, rh: thick });
-  if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells)
-    sides.push({ x0: 0, y0: h, x1: 0, y1: h - thick, rx: 0, ry: h - thick, rw: w, rh: thick });
-
-  for (const s of sides) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(s.rx, s.ry, s.rw, s.rh);
-    ctx.clip();
-    const g = ctx.createLinearGradient(s.x0, s.y0, s.x1, s.y1);
-    g.addColorStop(0, `rgba(196, 96, 28, ${alpha.toFixed(3)})`);
-    g.addColorStop(0.5, `rgba(120, 52, 16, ${(alpha * 0.4).toFixed(3)})`);
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(s.rx, s.ry, s.rw, s.rh);
-    ctx.restore();
-  }
 }
 
 function roundRect(ctx, x, y, w, h, r) {

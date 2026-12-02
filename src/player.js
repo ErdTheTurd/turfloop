@@ -67,6 +67,14 @@ export class Player {
     this.aliveTicks = 0;
     this.graceTicks = 0;
 
+    /** Flat-head motion juice (renderer-driven). */
+    this.squash = 0;
+    this.gulp = 0;
+    this.blinkT = 0;
+    this._animDirName = dir?.name || "RIGHT";
+    /** @type {"none"|"band"|"cap"} */
+    this.hat = "none";
+
     this.boosting = false;
     this.boostMeter = 1;
     this.moveAcc = 0;

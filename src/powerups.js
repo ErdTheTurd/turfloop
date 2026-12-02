@@ -2,15 +2,71 @@ import { CONFIG } from "./config.js";
 
 /** @typedef {"shield"|"invis"|"speed"|"magnet"|"freeze"|"paint"|"teleport"} PowerUpType */
 
-/** @type {Record<PowerUpType, { id: PowerUpType, label: string, icon: string, color: string, weight: number, desc: string }>} */
+/** @type {Record<PowerUpType, { id: PowerUpType, label: string, icon: string, color: string, weight: number, desc: string, blurb: string }>} */
 export const POWERUP_DEFS = {
-  shield: { id: "shield", label: "Shield", icon: "🛡", color: "#7ec8e3", weight: 14, desc: "Ignore one lethal hit." },
-  invis: { id: "invis", label: "Cloak", icon: "👁", color: "#b59bff", weight: 8, desc: "Hide trail + fresh claims briefly." },
-  speed: { id: "speed", label: "Swift", icon: "⚡", color: "#ffe066", weight: 14, desc: "Move faster for a short window." },
-  magnet: { id: "magnet", label: "Magnet", icon: "◎", color: "#ff8fab", weight: 12, desc: "Next claim expands one ring." },
-  freeze: { id: "freeze", label: "Freeze", icon: "❄", color: "#9ad7ff", weight: 10, desc: "Slow nearby foes; harden your trail." },
-  paint: { id: "paint", label: "Paint", icon: "●", color: "#58c985", weight: 14, desc: "Splash-claim a small blob." },
-  teleport: { id: "teleport", label: "Warp", icon: "✦", color: "#f0c36a", weight: 8, desc: "Aim and jump; clears your trail." },
+  shield: {
+    id: "shield",
+    label: "Shield",
+    icon: "🛡",
+    color: "#7ec8e3",
+    weight: 14,
+    desc: "Ignore one lethal hit.",
+    blurb: "block one lethal hit",
+  },
+  invis: {
+    id: "invis",
+    label: "Cloak",
+    icon: "👁",
+    color: "#b59bff",
+    weight: 8,
+    desc: "Hide trail + fresh claims briefly.",
+    blurb: "hide your trail briefly",
+  },
+  speed: {
+    id: "speed",
+    label: "Swift",
+    icon: "⚡",
+    color: "#ffe066",
+    weight: 14,
+    desc: "Move faster for a short window.",
+    blurb: "move faster for a bit",
+  },
+  magnet: {
+    id: "magnet",
+    label: "Magnet",
+    icon: "◎",
+    color: "#ff8fab",
+    weight: 12,
+    desc: "Next claim expands one ring.",
+    blurb: "next claim grows one ring",
+  },
+  freeze: {
+    id: "freeze",
+    label: "Freeze",
+    icon: "❄",
+    color: "#9ad7ff",
+    weight: 10,
+    desc: "Slow nearby foes; harden your trail.",
+    blurb: "slow nearby players",
+  },
+  paint: {
+    id: "paint",
+    label: "Paint",
+    icon: "●",
+    color: "#2f9e62",
+    weight: 14,
+    desc: "Splash-claim a small blob.",
+    blurb: "splash-claim a small blob",
+  },
+  teleport: {
+    id: "teleport",
+    label: "Warp",
+    icon: "✦",
+    color: "#d4a03c",
+    weight: 8,
+    desc: "Aim and jump; clears your trail.",
+    blurb: "aim and jump clear",
+  },
 };
 
 export const POWERUP_TYPES = /** @type {PowerUpType[]} */ (Object.keys(POWERUP_DEFS));

@@ -2,19 +2,19 @@ import { CONFIG } from "./config.js";
 
 /** @typedef {"tutorial"|"turret"|"pickup"|"gear"|"heli"|"boost"} TipId */
 
-/** Lobby-only tip copy — never shown as in-game overlays. */
+/** Lobby-only tip copy — never shown as in-game overlays. Plain words, no em dashes. */
 export const TIP_COPY = {
   tutorial: {
     title: "How to play",
-    body: "Steer with WASD or drag. Leave your land to draw a trail, then loop back to claim the fill. Cut enemy trails to knock them out. Hold Space / BOOST for speed — your trail gets wider for enemies to cut.",
+    body: "Steer with WASD or drag. Leave your land, loop back, claim the fill. Cut enemy trails to knock them out. Hold Space or BOOST for speed. Your trail gets wider for enemies to cut.",
   },
   turret: {
     title: "Turrets",
-    body: "Those towers zap heads and trails in range after a wind-up. Loop a claim around a turret to capture it for your color. Neutral ones start unowned.",
+    body: "Towers zap heads and trails after a wind-up. Loop a claim around a turret to capture it. Neutral ones start unowned.",
   },
   pickup: {
     title: "Power-ups",
-    body: "Walk over a pickup to stash it (max 5). Activate with keys 1–5 or tap a slot — they do not fire on pickup.",
+    body: "Walk over a pickup to stash it (max 5). Activate with keys 1 to 5 or tap a slot. They do not fire on pickup.",
   },
   gear: {
     title: "Gear",
@@ -22,13 +22,22 @@ export const TIP_COPY = {
   },
   heli: {
     title: "Helicopter",
-    body: "Press H (or HELI) to fly: no trail, no claim, limited fuel. You can drop anywhere, then stay vulnerable briefly after landing.",
+    body: "Press H or HELI to fly: no trail, no claim, limited fuel. Drop anywhere, then stay vulnerable briefly after landing.",
   },
   boost: {
     title: "Boost risk",
-    body: "Boosting is fast but your collision trail is 3 wide — easy for foes to cut. Closing a loop still claims as a thin path.",
+    body: "Boosting is fast but your collision trail is 3 wide, easy for foes to cut. Closing a loop still claims as a thin path.",
   },
 };
+
+/** Short one-liners for the lobby rotator (no titles, no em dashes). */
+export const LOBBY_TIP_LINES = [
+  "Loop around empty turf, then return home to claim it.",
+  "Boost makes a wide trail that foes can cut.",
+  "Capture turrets by looping a claim around them.",
+  "Pickups stash in slots. Tap 1 to 5 to use them.",
+  "Buy gear in the Shop, then place it on your land.",
+];
 
 /** Ordered list for the lobby rotator (excludes the long tutorial). */
 export const LOBBY_ROTATING_TIPS = /** @type {TipId[]} */ ([

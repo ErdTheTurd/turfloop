@@ -16,6 +16,7 @@ import {
   loadGearStash,
   loadUpgrades,
   realMoneyPurchaseHook,
+  cosmeticColors,
 } from "../src/economy.js";
 import { GEAR_ITEMS, SHOP_ITEMS, UPGRADE_ITEMS } from "../src/config.js";
 
@@ -163,5 +164,11 @@ describe("shop purchases", () => {
     const res = realMoneyPurchaseHook("sku_fake");
     assert.equal(res.ok, false);
     assert.equal(res.reason, "disabled");
+  });
+
+  it("maps Looks cosmetics to flat head hats", () => {
+    assert.equal(cosmeticColors({ head: "head_classic", trail: "trail_classic" }).hat, "none");
+    assert.equal(cosmeticColors({ head: "head_gold", trail: "trail_classic" }).hat, "band");
+    assert.equal(cosmeticColors({ head: "head_ice", trail: "trail_ember" }).hat, "cap");
   });
 });

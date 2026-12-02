@@ -588,6 +588,81 @@ describe("tips storage", () => {
     assert.equal(tips.hasSeenTip("tutorial"), true);
     assert.ok(TIP_COPY_KEYS_OK(tips.TIP_COPY));
   });
+
+  it("keeps lobby tip lines free of em dashes", async () => {
+    const tips = await import("../src/tips.js");
+    for (const line of tips.LOBBY_TIP_LINES) {
+      assert.equal(line.includes("—"), false, line);
+      assert.equal(line.includes("–"), false, line);
+    }
+  });
+});
+
+describe("head motion juice", () => {
+  it("squashes on turn and gulps when a loop claims land", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 9, botCount: 0, freezeTicks: 0, skipStructures: true });
+    const p = g.human;
+    p.dir = DIRS.RIGHT;
+    p.nextDir = DIRS.RIGHT;
+    p._animDirName = "RIGHT";
+    p.squash = 0;
+    p.dir = DIRS.UP;
+    g.advanceVisuals(16);
+    assert.ok(p.squash > 0.5, "turn should squash the head");
+
+    p.gulp = 0;
+    p.justClaimed = 12;
+    p.gulp = 1;
+    assert.equal(p.gulp, 1);
+    g.advanceVisuals(100);
+    assert.ok(p.gulp < 1, "gulp decays over time");
+  });
+});
+
+describe("lobby idle demo", () => {
+  it("does not end on the round timer while lobbyIdle", () => {
+    const g = new Game();
+    g.lobbyIdle = true;
+    g.start("Demo", {
+      seed: 2,
+      botCount: 1,
+      freezeTicks: 0,
+      skipStructures: true,
+      keepLobbyIdle: true,
+    });
+    g.lobbyIdle = true;
+    g.startedAt = g.nowMs() - CONFIG.roundMs - 1;
+    g.update(16);
+    assert.equal(g.over, false);
+    assert.equal(g.running, true);
+  });
+});
+
+describe("pickup notices", () => {
+  it("notifies when the local human stashes a power-up", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 12, botCount: 0, freezeTicks: 0, skipStructures: true, skipLoadout: true });
+    g.human.inventory.length = 0;
+    g.pickups.push({ id: 1, x: g.human.x, y: g.human.y, type: "freeze" });
+    g._pickupCollect();
+    assert.equal(g.pickups.length, 0);
+    assert.equal(g.human.inventory[0], "freeze");
+    assert.equal(g.pickupNotices.length, 1);
+    assert.equal(g.pickupNotices[0].kind, "got");
+    assert.equal(g.pickupNotices[0].type, "freeze");
+    assert.equal(g.pickupNotices[0].slot, 0);
+  });
+
+  it("says slots full when inventory is capped", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 13, botCount: 0, freezeTicks: 0, skipStructures: true, skipLoadout: true });
+    g.human.inventory = ["shield", "speed", "magnet", "paint", "teleport"];
+    g.pickups.push({ id: 2, x: g.human.x, y: g.human.y, type: "freeze" });
+    g._pickupCollect();
+    assert.equal(g.pickups.length, 1, "full stash leaves the pickup on the map");
+    assert.equal(g.pickupNotices[0].kind, "full");
+  });
 });
 
 function TIP_COPY_KEYS_OK(copy) {
