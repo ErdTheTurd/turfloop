@@ -39,6 +39,7 @@ import {
   normalizeNetwork,
   shouldConnectOnline,
   shouldShowPlayingCount,
+  lobbyStatusLabel,
   CONNECT_FAIL_NOTICE,
 } from "./menu.js";
 
@@ -81,10 +82,11 @@ const howtoPanel = document.getElementById("howto-panel");
 const btnHowto = document.getElementById("btn-howto");
 const btnHowtoClose = document.getElementById("btn-howto-close");
 const lobbyTipEl = document.getElementById("lobby-tip");
-const onlineCountEl = document.getElementById("online-count");
 const netStatusEl = document.getElementById("net-status");
 const playingLine = document.getElementById("playing-line");
 const connectNoticeEl = document.getElementById("connect-notice");
+/** @type {number} */
+let onlinePresenceCount = 0;
 
 const game = new Game();
 const renderer = new Renderer(canvas);
@@ -302,26 +304,34 @@ function syncModeUI() {
   });
 }
 
+function syncPlayingLine() {
+  if (!playingLine) return;
+  const offline = !shouldShowPlayingCount(selectedNetwork);
+  playingLine.classList.toggle("is-offline", offline);
+  playingLine.classList.remove("hidden");
+  playingLine.textContent = lobbyStatusLabel(selectedNetwork, onlinePresenceCount);
+}
+
 function syncNetworkUI() {
   document.querySelectorAll(".mode-btn[data-network]").forEach((btn) => {
     const on = btn.getAttribute("data-network") === selectedNetwork;
     btn.classList.toggle("is-active", on);
     btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
-  if (playingLine) {
-    playingLine.classList.toggle("hidden", !shouldShowPlayingCount(selectedNetwork));
-  }
+  syncPlayingLine();
 }
 
 function applyPresenceForLobby() {
   if (shouldConnectOnline(selectedNetwork) && !document.hidden) {
     startOnlinePresence((n) => {
-      if (onlineCountEl) onlineCountEl.textContent = String(n);
+      onlinePresenceCount = Number(n) || 0;
+      syncPlayingLine();
       if (!mpActive && !game.running) updateNetStatus();
     });
   } else {
     stopOnlinePresence();
-    if (onlineCountEl) onlineCountEl.textContent = "0";
+    onlinePresenceCount = 0;
+    syncPlayingLine();
   }
   updateNetStatus();
 }

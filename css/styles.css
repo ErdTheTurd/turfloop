@@ -454,7 +454,16 @@ body {
   border-radius: 999px;
   background: #f7f3ea;
   border: 1.5px solid rgba(42, 38, 32, 0.14);
-  align-self: center;
+  align-self: stretch;
+  min-height: 28px;
+  box-sizing: border-box;
+  white-space: nowrap;
+}
+
+.playing-line.is-offline {
+  color: var(--ink-muted);
+  background: #f1ece3;
+  border-color: rgba(42, 38, 32, 0.1);
 }
 
 .lobby-tip {
