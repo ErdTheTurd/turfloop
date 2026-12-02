@@ -51,6 +51,7 @@ export class Game {
     this.overKind = "";
     this.freezeTicks = CONFIG.roundFreezeTicks;
     this.humanEdgeForgiveLeft = CONFIG.humanEdgeForgive;
+    this.effects.clear();
     this.effects.refreshMotionPref();
 
     const skins = SKINS.map((s) => ({ ...s }));
@@ -61,7 +62,7 @@ export class Game {
     {
       const skin = skins[0];
       const radius = CONFIG.startTerritory + CONFIG.humanStartBonus;
-      const spawn = this._spawnAway(used, radius, true);
+      const spawn = this._spawnAway(used, radius, true) || fallbackCenter(radius);
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir);
@@ -73,7 +74,7 @@ export class Game {
     }
     for (let i = 1; i < 1 + CONFIG.botCount; i++) {
       const skin = skins[i];
-      const spawn = this._spawnAway(used, CONFIG.startTerritory, false);
+      const spawn = this._spawnAway(used, CONFIG.startTerritory, false) || fallbackCenter(CONFIG.startTerritory);
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir);
@@ -89,12 +90,16 @@ export class Game {
    * @param {number} radius
    * @param {boolean} preferCenter
    */
+  /**
+   * @returns {{x:number,y:number}|null}
+   */
   _spawnAway(used, radius, preferCenter = false) {
     const minSep = CONFIG.minSpawnSeparation;
     let best = null;
     let bestScore = -Infinity;
-    for (let attempt = 0; attempt < 100; attempt++) {
+    for (let attempt = 0; attempt < 120; attempt++) {
       const s = this.grid.findSpawn(radius);
+      if (!s) continue;
       const sepOk = used.every((u) => Math.hypot(u.x - s.x, u.y - s.y) >= minSep);
       if (!sepOk) continue;
       let score = Math.random();
@@ -103,7 +108,6 @@ export class Game {
         const cy = CONFIG.rows / 2;
         score += 40 - Math.hypot(s.x - cx, s.y - cy);
       } else if (this.human) {
-        // Bots prefer distance from human
         score += Math.hypot(s.x - this.human.x, s.y - this.human.y);
       }
       if (score > bestScore) {
@@ -111,7 +115,7 @@ export class Game {
         best = s;
       }
     }
-    return best || this.grid.findSpawn(radius);
+    return best;
   }
 
   /** @param {typeof DIRS[keyof typeof DIRS]} dir */
@@ -183,6 +187,10 @@ export class Game {
     // Resolve movement + collisions
     /** @type {Map<number, Player[]>} */
     const headClaims = new Map();
+    /** @type {Set<Player>} */
+    const movers = new Set();
+    /** @type {Map<Player, Player>} cutter -> victim (applied only if cutter commits) */
+    const pendingCuts = new Map();
 
     for (const p of this.players) {
       if (!p.alive) continue;
@@ -205,29 +213,21 @@ export class Game {
         continue;
       }
 
-      // Own trail
+      // Own trail (outside cells only — departure land is never in trailSet)
       if (p.hasTrailAt(nx, ny)) {
         this.kill(p, null, "self-trail");
         continue;
       }
 
-      // Enemy trails — cut (grace players cannot be cut / cannot cut)
-      let cut = null;
+      // Queue cuts; apply only if this mover commits
       for (const o of this.players) {
         if (!o.alive || o === p) continue;
         if (o.graceTicks > 0 || p.graceTicks > 0) continue;
-        if (o.hasTrailAt(nx, ny)) {
-          cut = o;
-          break;
-        }
-      }
-      if (cut) {
+        if (!o.hasTrailAt(nx, ny)) continue;
         const agg = botAggression(this.tick);
-        // Opening: bots don't cash accidental cuts on a fresh human
-        if (!p.isHuman && cut.isHuman && agg < 0.45) {
-          continue;
-        }
-        this.kill(cut, p, "cut");
+        if (!p.isHuman && o.isHuman && agg < 0.45) break;
+        pendingCuts.set(p, o);
+        break;
       }
 
       const key = ny * CONFIG.cols + nx;
@@ -237,60 +237,77 @@ export class Game {
         headClaims.set(key, arr);
       }
       arr.push(p);
+      movers.add(p);
     }
 
-    // Head-on / same-cell: all die (unless either has grace)
+    // Head-on / same-cell: only live claimants count
     for (const [, group] of headClaims) {
-      if (group.length > 1) {
-        if (group.some((p) => p.graceTicks > 0)) {
-          // Nobody moves into the contested cell this tick
+      const live = group.filter((p) => p.alive);
+      if (live.length > 1) {
+        if (live.some((p) => p.graceTicks > 0)) {
+          for (const p of live) movers.delete(p);
           continue;
         }
-        for (const p of group) {
-          if (p.alive) this.kill(p, null, "head-on");
+        for (const p of live) {
+          movers.delete(p);
+          this.kill(p, null, "head-on");
         }
       }
     }
 
-    // Also: swapping cells head-on (A->B's cell, B->A's cell)
+    // Swapping cells head-on
     for (let i = 0; i < this.players.length; i++) {
       const a = this.players[i];
-      if (!a.alive) continue;
+      if (!a.alive || !movers.has(a)) continue;
       const ax = a.x + a.dir.x;
       const ay = a.y + a.dir.y;
       for (let j = i + 1; j < this.players.length; j++) {
         const b = this.players[j];
-        if (!b.alive) continue;
+        if (!b.alive || !movers.has(b)) continue;
         if (a.graceTicks > 0 || b.graceTicks > 0) continue;
         const bx = b.x + b.dir.x;
         const by = b.y + b.dir.y;
         if (ax === b.x && ay === b.y && bx === a.x && by === a.y) {
+          movers.delete(a);
+          movers.delete(b);
           this.kill(a, null, "head-on");
           this.kill(b, null, "head-on");
         }
       }
     }
 
-    // Commit moves for survivors
+    // Cells occupied by heads that stay put this tick
+    /** @type {Set<number>} */
+    const occupiedStay = new Set();
     for (const p of this.players) {
       if (!p.alive) continue;
+      if (!movers.has(p)) occupiedStay.add(p.y * CONFIG.cols + p.x);
+    }
+
+    // Commit only planned movers
+    for (const p of this.players) {
+      if (!p.alive || !movers.has(p)) continue;
 
       const nx = p.x + p.dir.x;
       const ny = p.y + p.dir.y;
       if (!this.grid.inBounds(nx, ny)) continue;
 
-      // Destination still contested?
       const destKey = ny * CONFIG.cols + nx;
-      const group = headClaims.get(destKey);
-      if (group && group.length > 1) continue;
+      const liveGroup = (headClaims.get(destKey) || []).filter((q) => q.alive && movers.has(q));
+      if (liveGroup.length > 1) continue;
+      if (occupiedStay.has(destKey)) continue;
+
+      // Apply deferred cut now that the cutter enters the cell
+      const victim = pendingCuts.get(p);
+      if (victim && victim.alive) this.kill(victim, p, "cut");
+      if (!p.alive) continue;
 
       const onOwn = this.grid.get(nx, ny) === p.id;
 
       if (!p.outside) {
         if (!onOwn) {
-          // Leaving land — start trail from previous owned cell
+          // Leave land — trail starts on the first outside cell only
           p.outside = true;
-          p.pushTrail(p.x, p.y);
           p.pushTrail(nx, ny);
         }
       } else if (onOwn) {
@@ -368,6 +385,11 @@ export class Game {
     const others = this.players.filter((o) => o !== p && o.alive).map((o) => ({ x: o.x, y: o.y }));
     const radius = CONFIG.startTerritory + (p.isHuman ? CONFIG.humanStartBonus : 0);
     const spawn = this._spawnAway(others, radius, !!p.isHuman);
+    if (!spawn) {
+      // No clear pad — retry next window
+      p.respawnAt = performance.now() + 500;
+      return;
+    }
     const dir = faceInward(spawn.x, spawn.y);
     p.reset(spawn, dir);
     p.graceTicks = CONFIG.spawnGraceTicks + (p.isHuman ? CONFIG.humanGraceBonus : 0);
@@ -441,6 +463,13 @@ function faceInward(x, y) {
   const dy = cy - y;
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? DIRS.RIGHT : DIRS.LEFT;
   return dy >= 0 ? DIRS.DOWN : DIRS.UP;
+}
+
+function fallbackCenter(radius) {
+  return {
+    x: Math.max(radius + 2, Math.min(CONFIG.cols - radius - 3, (CONFIG.cols / 2) | 0)),
+    y: Math.max(radius + 2, Math.min(CONFIG.rows - radius - 3, (CONFIG.rows / 2) | 0)),
+  };
 }
 
 /** Prefer a heading that remains on owned cells. */

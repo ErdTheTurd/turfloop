@@ -54,7 +54,11 @@ function humanPlayer(players) {
  */
 export function chooseBotDir(bot, grid, players, tick) {
   if (!bot.alive) return bot.dir;
-  const rng = () => mulberry((tick * 131 + bot.id * 997 + bot.x * 13 + bot.y * 29) | 0);
+  let seed = (tick * 131 + bot.id * 997 + bot.x * 13 + bot.y * 29) | 0;
+  const rng = () => {
+    seed = (Math.imul(seed ^ (seed >>> 15), seed | 1) + tick) | 0;
+    return mulberry(seed);
+  };
   const persona = bot.persona;
   const agg = botAggression(tick);
   const human = humanPlayer(players);
@@ -69,12 +73,18 @@ export function chooseBotDir(bot, grid, players, tick) {
   // Hunting / cutting — gated hard early
   if (agg > 0.25) {
     const hunt = findTrailToCut(bot, players, persona, rng, agg, human);
-    if (hunt) return dirToward(bot.x, bot.y, hunt.x, hunt.y, bot.dir);
+    if (hunt) {
+      const d = dirToward(bot.x, bot.y, hunt.x, hunt.y, bot.dir);
+      if (safeStep(bot, d, grid)) return d;
+    }
   }
 
   if (agg > 0.4 && (persona === "defender" || (persona === "opportunist" && rng() < 0.45 * agg))) {
     const intruder = findIntruder(bot, players, human, agg);
-    if (intruder) return dirToward(bot.x, bot.y, intruder.x, intruder.y, bot.dir);
+    if (intruder) {
+      const d = dirToward(bot.x, bot.y, intruder.x, intruder.y, bot.dir);
+      if (safeStep(bot, d, grid)) return d;
+    }
   }
 
   if (!bot.outside) {
@@ -345,13 +355,22 @@ function expandAway(bot, grid, players, persona, rng, human, agg) {
     }
   }
 
-  const opts = DIR_LIST.filter((d) => !opposite(bot.dir, d));
+  const opts = DIR_LIST.filter((d) => !opposite(bot.dir, d)).map((d) => ({
+    d,
+    jitter: rng() * 0.2,
+  }));
   opts.sort((a, b) => {
-    const sa = Math.abs(bot.x + a.x - aimX) + Math.abs(bot.y + a.y - aimY) + rng() * 0.2;
-    const sb = Math.abs(bot.x + b.x - aimX) + Math.abs(bot.y + b.y - aimY) + rng() * 0.2;
-    return sa + pen(bot, a, grid, human, agg) - (sb + pen(bot, b, grid, human, agg));
+    const sa = Math.abs(bot.x + a.d.x - aimX) + Math.abs(bot.y + a.d.y - aimY) + a.jitter;
+    const sb = Math.abs(bot.x + b.d.x - aimX) + Math.abs(bot.y + b.d.y - aimY) + b.jitter;
+    return sa + pen(bot, a.d, grid, human, agg) - (sb + pen(bot, b.d, grid, human, agg));
   });
-  return opts[0] || bot.dir;
+  return opts[0]?.d || bot.dir;
+}
+
+function safeStep(bot, d, grid) {
+  const x = bot.x + d.x;
+  const y = bot.y + d.y;
+  return grid.inBounds(x, y) && !bot.hasTrailAt(x, y);
 }
 
 function pen(bot, d, grid, human, agg) {

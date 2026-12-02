@@ -42,6 +42,15 @@ export class Effects {
     this.reduced = prefersReducedMotion();
   }
 
+  clear() {
+    for (let i = 0; i < this.bursts.length; i++) this.bursts[i].active = false;
+    for (let i = 0; i < this.fills.length; i++) {
+      this.fills[i].active = false;
+      this.fills[i].cells = [];
+    }
+    for (let i = 0; i < this.pops.length; i++) this.pops[i].active = false;
+  }
+
   /**
    * @param {number} x world cell
    * @param {number} y

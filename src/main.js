@@ -80,7 +80,8 @@ function syncLbCollapsedUI() {
 }
 
 function showTitle() {
-  showingOver = false;
+  // Keep results acknowledged so the frame loop does not re-open game-over
+  showingOver = true;
   overlay?.classList.remove("hidden");
   screenTitle?.classList.remove("hidden");
   screenOver?.classList.add("hidden");

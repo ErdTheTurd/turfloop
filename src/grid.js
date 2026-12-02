@@ -141,37 +141,37 @@ export class Grid {
    * @param {number} radius
    * @param {() => number} rand
    */
+  /**
+   * @returns {{x:number,y:number}|null} clear center, or null if none found
+   */
   findSpawn(radius, rand = Math.random) {
     const { cols, rows } = this;
     const margin = radius + 6;
-    let bestX = (cols / 2) | 0;
-    let bestY = (rows / 2) | 0;
+    let best = null;
     let bestScore = -Infinity;
 
-    for (let attempt = 0; attempt < 60; attempt++) {
+    for (let attempt = 0; attempt < 80; attempt++) {
       const x = margin + ((rand() * (cols - margin * 2)) | 0);
       const y = margin + ((rand() * (rows - margin * 2)) | 0);
       let score = 0;
       let blocked = false;
-      for (let yy = y - radius - 2; yy <= y + radius + 2 && !blocked; yy++) {
-        for (let xx = x - radius - 2; xx <= x + radius + 2; xx++) {
-          if (!this.inBounds(xx, yy)) {
+      // Paint footprint must be empty — never overwrite territory
+      for (let yy = y - radius; yy <= y + radius && !blocked; yy++) {
+        for (let xx = x - radius; xx <= x + radius; xx++) {
+          if (!this.inBounds(xx, yy) || this.get(xx, yy) !== 0) {
             blocked = true;
             break;
           }
-          const own = this.get(xx, yy);
-          if (own === 0) score += 1;
-          else score -= 4;
+          score += 1;
         }
       }
-      // Prefer interior of map
+      if (blocked) continue;
       score += Math.min(x, cols - 1 - x, y, rows - 1 - y) * 0.35;
-      if (!blocked && score > bestScore) {
+      if (score > bestScore) {
         bestScore = score;
-        bestX = x;
-        bestY = y;
+        best = { x, y };
       }
     }
-    return { x: bestX, y: bestY };
+    return best;
   }
 }

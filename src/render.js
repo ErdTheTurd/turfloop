@@ -253,7 +253,9 @@ export class Renderer {
       ctx.fillStyle = p.skin.trail;
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
-        const pulse = 0.75 + 0.25 * Math.sin((t + performance.now() * 0.01) * 0.35);
+        const pulse = effects.reduced
+          ? 0.9
+          : 0.75 + 0.25 * Math.sin((t + performance.now() * 0.01) * 0.35);
         ctx.globalAlpha = pulse;
         const pad = cell * 0.12;
         ctx.fillRect(c.x * cell + pad, c.y * cell + pad, cell - pad * 2, cell - pad * 2);

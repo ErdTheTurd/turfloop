@@ -4,7 +4,13 @@ An original territory-claiming browser game. Steer your head, draw a loop outsid
 
 ## Play
 
-Open `index.html` locally, or use the GitHub Pages deploy from this repo.
+Serve the repo over HTTP (ES modules will not load from `file://`):
+
+```bash
+python3 -m http.server 8765
+```
+
+Then open `http://localhost:8765/`. Or use the GitHub Pages deploy from this repo.
 
 **Controls**
 
@@ -13,9 +19,9 @@ Open `index.html` locally, or use the GitHub Pages deploy from this repo.
 
 ## Stack
 
-Static HTML, CSS, and canvas JavaScript modules. No build step, no server, no analytics.
+Static HTML, CSS, and canvas JavaScript modules. No build step, no server backend, no analytics.
 
-Layout is structured so a later peer-to-peer (WebRTC) multiplayer layer could drive the same simulation (`Game`, `Player` snapshots) without rewriting the core loop.
+Layout is structured so a later peer-to-peer (WebRTC) multiplayer layer could drive the same simulation (`Game` / `Player` snapshots) without rewriting the core loop.
 
 ## Deploy (GitHub Pages)
 
