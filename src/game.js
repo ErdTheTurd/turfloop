@@ -1,6 +1,6 @@
 import { CONFIG, DIRS, DIR_LIST, SKINS, TEAM, opposite, botAggression } from "./config.js";
 import { Grid } from "./grid.js";
-import { Player, resetEntityIds } from "./player.js";
+import { Player, resetEntityIds, formatDisplayName } from "./player.js";
 import { chooseBotDir } from "./bots.js";
 import { Effects } from "./effects.js";
 import { mulberry32 } from "./rng.js";
@@ -74,6 +74,8 @@ export class Game {
     /** Human upgrades snapshot for the round */
     this.upgrades = loadUpgrades();
     this.detectorRange = 0;
+    /** When true, humans respawn instead of ending the whole room */
+    this.multiplayer = false;
   }
 
   /**
@@ -372,6 +374,14 @@ export class Game {
     const type = player.inventory[slot];
     player.inventory.splice(slot, 1);
     return this._activatePower(player, type);
+  }
+
+  activateInventorySlotFor(player, slot) {
+    return this.activateInventorySlot(slot, player);
+  }
+
+  toggleHelicopterFor(player) {
+    return this.toggleHelicopter(player);
   }
 
   activatePowerType(type, player = this.human) {
@@ -989,7 +999,7 @@ export class Game {
       this.effects.scorePop(victim.x, victim.y, "CUT", killer.skin.trail);
     }
 
-    if (victim.isHuman) {
+    if (victim.isHuman && !this.multiplayer) {
       this.endRound("knockout", reasonLabel(reason, killer));
       return;
     }
@@ -1074,6 +1084,169 @@ export class Game {
   elapsedMs() {
     const end = this.endedAt || this.nowMs();
     return Math.max(0, end - this.startedAt);
+  }
+
+  // --- Multiplayer helpers (host authority) ---
+
+  _netRemovePlayer(p) {
+    if (!p) return;
+    const i = this.players.indexOf(p);
+    if (i >= 0) this.players.splice(i, 1);
+    if (this.human === p) this.human = this.players.find((x) => x.isHuman) || null;
+  }
+
+  _netAddBot(mode = this.mode) {
+    const usedIds = new Set(this.players.map((p) => p.id));
+    let skin = SKINS.find((s) => !s.isHuman && !usedIds.has(s.id));
+    if (!skin) {
+      const id = 20 + this.players.length;
+      skin = {
+        id,
+        name: `Bot${id}`,
+        fill: "#888",
+        trail: "#aaa",
+        head: "#666",
+        persona: "claimer",
+      };
+    }
+    const others = this.players.filter((o) => o.alive).map((o) => ({ x: o.x, y: o.y }));
+    let team = null;
+    if (mode === "team") {
+      const redN = this.players.filter((p) => p.team === "red").length;
+      const blueN = this.players.filter((p) => p.team === "blue").length;
+      team = redN <= blueN ? "red" : "blue";
+    }
+    const spawn =
+      mode === "team" && team
+        ? this._spawnTeam(team, others, CONFIG.startTerritory)
+        : this._spawnAway(others, CONFIG.startTerritory, false);
+    if (!spawn) return null;
+    const dir = faceInward(spawn.x, spawn.y);
+    const p = new Player(skin, spawn, dir, { controller: "bot", team, displayName: skin.name });
+    p.graceTicks = CONFIG.spawnGraceTicks;
+    this.grid.paintBlock(spawn.x, spawn.y, CONFIG.startTerritory, p.territoryId);
+    p.cellsOwned = this.grid.countOwner(p.territoryId);
+    this.players.push(p);
+    return p;
+  }
+
+  _netAddRemoteHuman(peerId, nick, mode = this.mode) {
+    if (this.players.some((p) => p.netPeerId === peerId)) return null;
+    const usedIds = new Set(this.players.map((p) => p.id));
+    let skin = SKINS.find((s) => !usedIds.has(s.id));
+    if (!skin) {
+      const id = 30 + this.players.length;
+      const hues = ["#c75245", "#3f73ad", "#d4922a", "#2f9791", "#915684", "#5a8f4a"];
+      const fill = hues[id % hues.length];
+      skin = { id, name: nick, fill, trail: fill, head: fill };
+    }
+    skin = { ...skin, name: nick, isHuman: false };
+    const others = this.players.filter((o) => o.alive).map((o) => ({ x: o.x, y: o.y }));
+    let team = null;
+    if (mode === "team") {
+      const redN = this.players.filter((p) => p.team === "red").length;
+      const blueN = this.players.filter((p) => p.team === "blue").length;
+      team = redN <= blueN ? "red" : "blue";
+    }
+    const radius = CONFIG.startTerritory + CONFIG.humanStartBonus;
+    const spawn =
+      mode === "team" && team
+        ? this._spawnTeam(team, others, radius)
+        : this._spawnAway(others, radius, false);
+    if (!spawn) return null;
+    const dir = faceInward(spawn.x, spawn.y);
+    const p = new Player(skin, spawn, dir, {
+      controller: "remote",
+      team,
+      displayName: nick,
+      netPeerId: peerId,
+    });
+    p.graceTicks = CONFIG.spawnGraceTicks + CONFIG.humanGraceBonus;
+    this.grid.paintBlock(spawn.x, spawn.y, radius, p.territoryId);
+    p.cellsOwned = this.grid.countOwner(p.territoryId);
+    this.players.push(p);
+    return p;
+  }
+
+  _netSpawnFromWire(row, localPeerId) {
+    const isLocal = row.peer === localPeerId;
+    const skin = {
+      id: row.sid || 1,
+      name: row.name || "Player",
+      fill: row.fill || "#349e63",
+      trail: row.trailC || "#6ed49a",
+      head: row.head || "#1f7a48",
+      isHuman: isLocal,
+    };
+    const spawn = { x: row.x ?? 10, y: row.y ?? 10 };
+    const p = new Player(skin, spawn, DIRS.RIGHT, {
+      controller: isLocal ? "human" : row.ctrl === "bot" ? "bot" : "remote",
+      team: row.team || null,
+      displayName: row.name || "Player",
+      netPeerId: row.peer || null,
+    });
+    if (row.eid) p.entityId = row.eid;
+    this.players.push(p);
+    if (isLocal) this.human = p;
+    return p;
+  }
+
+  _netApplyPlayerRow(p, row, localPeerId) {
+    const isLocal = row.peer === localPeerId;
+    p.baseName = row.name || p.baseName;
+    p.name = formatDisplayName(p.baseName, p.isBot);
+    p.netPeerId = row.peer || p.netPeerId;
+    p.team = row.team || null;
+    p.alive = !!row.alive;
+    p.cellsOwned = row.owned | 0;
+    p.kills = row.kills | 0;
+    p.boostMeter = (row.boost | 0) / 100;
+    p.flying = !!row.flying;
+    p.skin.fill = row.fill || p.skin.fill;
+    p.skin.trail = row.trailC || p.skin.trail;
+    p.skin.head = row.head || p.skin.head;
+    if (row.shield) p.shieldTicks = Math.max(p.shieldTicks, 1);
+    p.graceTicks = row.grace | 0;
+
+    if (row.x != null && row.y != null) {
+      p.x = row.x | 0;
+      p.y = row.y | 0;
+      if (row.dir) {
+        const d = DIRS[row.dir] || p.dir;
+        p.dir = d;
+        p.nextDir = d;
+      }
+      p.outside = !!row.out;
+      if (Array.isArray(row.tr)) {
+        p.clearTrail();
+        for (let i = 0; i + 1 < row.tr.length; i += 2) p.pushTrailCell(row.tr[i], row.tr[i + 1]);
+        if (Array.isArray(row.tc)) {
+          p.trailCore.length = 0;
+          p.trailCoreSet.clear();
+          for (let i = 0; i + 1 < row.tc.length; i += 2) {
+            const x = row.tc[i];
+            const y = row.tc[i + 1];
+            p.trailCore.push({ x, y });
+            p.trailCoreSet.add(p.trailKey(x, y));
+          }
+        }
+      }
+    } else if (row.invis && !isLocal) {
+      // Hidden — clear trail visually
+      p.clearTrail();
+      p.invisTicks = Math.max(p.invisTicks, 2);
+    }
+
+    if (isLocal) {
+      if (Array.isArray(row.inv)) p.inventory = row.inv.slice();
+      if (row.invisT != null) p.invisTicks = row.invisT | 0;
+      if (row.heliF != null) p.heliFuel = row.heliF | 0;
+      if (row.heliCd != null) p.heliCooldown = row.heliCd | 0;
+    } else if (row.invis) {
+      p.invisTicks = Math.max(p.invisTicks, 2);
+    } else {
+      p.invisTicks = 0;
+    }
   }
 }
 

@@ -865,6 +865,16 @@ body {
   font-size: 0.92rem;
 }
 
+.online-line {
+  margin: 8px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.86rem;
+}
+
+.online-line strong {
+  color: var(--accent, #58c985);
+}
+
 .shop-list {
   display: grid;
   gap: 8px;

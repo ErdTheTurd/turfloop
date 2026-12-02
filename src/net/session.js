@@ -1,0 +1,449 @@
+import { CONFIG, SKINS } from "../config.js";
+import { NET, makePeerId, roomChannel } from "./config.js";
+import { getSupabase } from "./supabase.js";
+import { buildSnapshot, applySnapshot, dirFromName } from "./codec.js";
+
+/**
+ * Host-authoritative multiplayer session over Supabase Realtime
+ * (broadcast + presence only; no DB).
+ */
+export class MultiplayerSession {
+  /**
+   * @param {import('../game.js').Game} game
+   * @param {{onStatus?: (s:string)=>void, onHostChange?: (isHost:boolean)=>void}} [hooks]
+   */
+  constructor(game, hooks = {}) {
+    this.game = game;
+    this.hooks = hooks;
+    this.peerId = makePeerId();
+    this.nick = "Player";
+    this.mode = "individual";
+    /** @type {import('@supabase/supabase-js').RealtimeChannel | null} */
+    this.channel = null;
+    this.roomName = "";
+    this.slot = 0;
+    this.isHost = false;
+    this.connected = false;
+    this.active = false;
+    /** @type {Map<string, {peerId:string, nick:string, joinedAt:number, team?:string|null}>} */
+    this.peers = new Map();
+    this.hostId = null;
+    this._snapTimer = 0;
+    this._inputTimer = 0;
+    this._lastHostBeat = 0;
+    this._prevOwner = new Uint8Array(CONFIG.cols * CONFIG.rows);
+    this._fullGridAt = 0;
+    this._lastInput = null;
+    this._scratch = { prevOwner: this._prevOwner };
+    this._status = "idle";
+  }
+
+  setStatus(s) {
+    this._status = s;
+    this.hooks.onStatus?.(s);
+  }
+
+  /**
+   * Try to join a live room; returns false to signal solo fallback.
+   * @param {{nick:string, mode:"individual"|"team"}} opts
+   */
+  async join(opts) {
+    this.nick = (opts.nick || "Player").slice(0, 12);
+    this.mode = opts.mode === "team" ? "team" : "individual";
+    this.setStatus("connecting");
+
+    const sb = await getSupabase();
+    if (!sb) {
+      this.setStatus("offline");
+      return false;
+    }
+
+    const deadline = Date.now() + NET.joinTimeoutMs;
+    for (let slot = 1; slot <= NET.roomSlots; slot++) {
+      if (Date.now() > deadline) break;
+      const ok = await this._tryRoom(sb, slot);
+      if (ok) {
+        this.active = true;
+        this.connected = true;
+        this.setStatus(this.isHost ? "host" : "client");
+        return true;
+      }
+    }
+    this.setStatus("offline");
+    await this.leave();
+    return false;
+  }
+
+  /**
+   * @param {import('@supabase/supabase-js').SupabaseClient} sb
+   * @param {number} slot
+   */
+  async _tryRoom(sb, slot) {
+    const name = roomChannel(this.mode, slot);
+    if (this.channel) {
+      try {
+        await this.channel.unsubscribe();
+      } catch {
+        /* ignore */
+      }
+      this.channel = null;
+    }
+
+    const joinedAt = Date.now();
+    const ch = sb.channel(name, {
+      config: {
+        private: false,
+        broadcast: { ack: false, self: false },
+        presence: { key: this.peerId },
+      },
+    });
+    this.channel = ch;
+    this.roomName = name;
+    this.slot = slot;
+
+    ch.on("presence", { event: "sync" }, () => this._onPresenceSync());
+    ch.on("broadcast", { event: "input" }, ({ payload }) => this._onInput(payload));
+    ch.on("broadcast", { event: "snap" }, ({ payload }) => this._onSnap(payload));
+    ch.on("broadcast", { event: "hello" }, ({ payload }) => this._onHello(payload));
+    ch.on("broadcast", { event: "host" }, ({ payload }) => this._onHostClaim(payload));
+
+    const status = await new Promise((resolve) => {
+      const t = setTimeout(() => resolve("TIMED_OUT"), 2500);
+      ch.subscribe((s) => {
+        if (s === "SUBSCRIBED" || s === "CHANNEL_ERROR" || s === "TIMED_OUT" || s === "CLOSED") {
+          clearTimeout(t);
+          resolve(s);
+        }
+      });
+    });
+    if (status !== "SUBSCRIBED") {
+      try {
+        await ch.unsubscribe();
+      } catch {
+        /* ignore */
+      }
+      this.channel = null;
+      return false;
+    }
+
+    await ch.track({
+      peerId: this.peerId,
+      nick: this.nick,
+      joinedAt,
+      mode: this.mode,
+    });
+
+    // Wait briefly for presence to settle
+    await sleep(280);
+    this._onPresenceSync();
+    const humans = [...this.peers.values()];
+    if (humans.length > NET.maxHumans) {
+      try {
+        await ch.untrack();
+        await ch.unsubscribe();
+      } catch {
+        /* ignore */
+      }
+      this.channel = null;
+      this.peers.clear();
+      return false;
+    }
+
+    this._electHost();
+    if (this.isHost) {
+      this._bootstrapAsHost();
+      this._broadcastHost();
+      // Small delay so late joiners hear host
+      await sleep(100);
+      this._sendSnap(true);
+    } else {
+      // Wait for a snapshot from host
+      const got = await waitUntil(() => this.game.tick > 0 && this.game.players.length > 0, 2200);
+      if (!got) {
+        // Become host if nobody else is broadcasting
+        this.isHost = true;
+        this.hostId = this.peerId;
+        this._bootstrapAsHost();
+        this._broadcastHost();
+        this._sendSnap(true);
+      }
+    }
+    this._lastHostBeat = Date.now();
+    return true;
+  }
+
+  _onPresenceSync() {
+    if (!this.channel) return;
+    const state = this.channel.presenceState();
+    /** @type {Map<string, {peerId:string, nick:string, joinedAt:number}>} */
+    const next = new Map();
+    for (const key of Object.keys(state)) {
+      const metas = state[key];
+      const m = Array.isArray(metas) ? metas[0] : metas;
+      if (!m?.peerId) continue;
+      next.set(m.peerId, {
+        peerId: m.peerId,
+        nick: String(m.nick || "Player").slice(0, 12),
+        joinedAt: m.joinedAt || 0,
+      });
+    }
+    this.peers = next;
+    const prevHost = this.hostId;
+    this._electHost();
+    if (this.active && this.isHost && prevHost !== this.peerId) {
+      // Newly elected
+      this.hooks.onHostChange?.(true);
+      this.setStatus("host");
+      this._reconcileBots();
+    }
+    if (this.isHost) this._reconcileHumansAndBots();
+  }
+
+  _electHost() {
+    const list = [...this.peers.values()];
+    if (!list.length) {
+      this.isHost = true;
+      this.hostId = this.peerId;
+      return;
+    }
+    list.sort((a, b) => a.joinedAt - b.joinedAt || a.peerId.localeCompare(b.peerId));
+    this.hostId = list[0].peerId;
+    const was = this.isHost;
+    this.isHost = this.hostId === this.peerId;
+    if (was !== this.isHost) this.hooks.onHostChange?.(this.isHost);
+  }
+
+  _bootstrapAsHost() {
+    const g = this.game;
+    // If game already running (migration), keep state; else start fresh with bots
+    if (!g.running || g.players.length === 0) {
+      const botFill = Math.max(0, NET.targetPopulation - 1);
+      g.start(this.nick, {
+        mode: this.mode,
+        botCount: botFill,
+        freezeTicks: CONFIG.roundFreezeTicks,
+      });
+      if (g.human) {
+        g.human.netPeerId = this.peerId;
+        g.human.controller = "human";
+      }
+    } else if (g.human && !g.human.netPeerId) {
+      g.human.netPeerId = this.peerId;
+    }
+    this._reconcileHumansAndBots();
+    this._prevOwner.set(g.grid.owner);
+  }
+
+  _reconcileHumansAndBots() {
+    if (!this.isHost) return;
+    const g = this.game;
+    // Ensure every presence peer has a player
+    for (const peer of this.peers.values()) {
+      let p = g.players.find((x) => x.netPeerId === peer.peerId);
+      if (!p) {
+        if (peer.peerId === this.peerId) {
+          if (g.human) g.human.netPeerId = this.peerId;
+          continue;
+        }
+        g._netAddRemoteHuman(peer.peerId, peer.nick, this.mode);
+      } else {
+        p.baseName = peer.nick;
+        p.name = peer.nick;
+      }
+    }
+    // Remove remote humans no longer present
+    for (const p of [...g.players]) {
+      if (p.netPeerId && p.netPeerId !== this.peerId && !this.peers.has(p.netPeerId)) {
+        g._netRemovePlayer(p);
+      }
+    }
+    this._reconcileBots();
+  }
+
+  _reconcileBots() {
+    if (!this.isHost) return;
+    const g = this.game;
+    const humans = g.players.filter((p) => !p.isBot);
+    const bots = g.players.filter((p) => p.isBot);
+    const wantBots = Math.max(0, NET.targetPopulation - humans.length);
+    while (bots.length > wantBots) {
+      const b = bots.pop();
+      if (b) g._netRemovePlayer(b);
+    }
+    while (bots.length < wantBots) {
+      const added = g._netAddBot(this.mode);
+      if (!added) break;
+      bots.push(added);
+    }
+  }
+
+  _broadcastHost() {
+    this.channel?.send({
+      type: "broadcast",
+      event: "host",
+      payload: { hostId: this.peerId, t: Date.now() },
+    });
+  }
+
+  _onHostClaim(payload) {
+    if (!payload?.hostId) return;
+    this.hostId = payload.hostId;
+    this.isHost = this.hostId === this.peerId;
+    this._lastHostBeat = Date.now();
+    this.hooks.onHostChange?.(this.isHost);
+    this.setStatus(this.isHost ? "host" : "client");
+  }
+
+  _onHello(payload) {
+    if (!this.isHost || !payload?.peerId) return;
+    this._sendSnap(true);
+  }
+
+  _onInput(payload) {
+    if (!this.isHost || !payload?.peerId || payload.peerId === this.peerId) return;
+    const p = this.game.players.find((x) => x.netPeerId === payload.peerId);
+    if (!p || !p.alive) return;
+    if (payload.dir) this.game.setPlayerDir(p, dirFromName(payload.dir));
+    if (payload.boost != null) p.wantBoost = !!payload.boost;
+    if (payload.slot != null && payload.slot >= 0) this.game.activateInventorySlotFor(p, payload.slot | 0);
+    if (payload.heli) this.game.toggleHelicopterFor(p);
+    if (payload.place && Array.isArray(payload.placeAt)) {
+      this.game.placeMode = { player: p, kind: payload.place };
+      this.game.confirmPlace(payload.placeAt[0] | 0, payload.placeAt[1] | 0);
+    } else if (payload.tp && Array.isArray(payload.tp)) {
+      this.game.teleportPicker = p;
+      this.game.confirmTeleport(payload.tp[0] | 0, payload.tp[1] | 0);
+    }
+  }
+
+  _onSnap(payload) {
+    if (this.isHost) return;
+    if (!payload) return;
+    this._lastHostBeat = Date.now();
+    if (payload.host) this.hostId = payload.host;
+    applySnapshot(this.game, payload, this.peerId, this._scratch);
+    this.game.running = !this.game.over;
+    this.game.multiplayer = true;
+    this.game.effects.terrainDirty = true;
+    // Mark renderer dirty via game hook if present
+    this.game._terrainDirty = true;
+    this.hooks.onStatus?.("client");
+  }
+
+  _sendSnap(forceFull = false) {
+    if (!this.isHost || !this.channel) return;
+    const now = Date.now();
+    const full = forceFull || now - this._fullGridAt > NET.fullGridMs;
+    if (full) this._fullGridAt = now;
+    const snap = buildSnapshot(this.game, {
+      fullGrid: full,
+      prevOwner: full ? null : this._prevOwner,
+      localPeerId: this.peerId,
+    });
+    // Attach private bags for each peer's local fields by embedding per-peer patches
+    // (best-effort privacy: cloak land still omitted; invis remotes omit coords)
+    snap.self = {};
+    for (const p of this.game.players) {
+      if (!p.netPeerId) continue;
+      snap.self[p.netPeerId] = {
+        x: p.x,
+        y: p.y,
+        dir: p.dir.name,
+        tr: undefined,
+        inv: p.inventory.slice(),
+        invisT: p.invisTicks,
+        cloak: p.effectivelyInvisible ? rleCloakFor(this.game, p.territoryId) : null,
+      };
+    }
+    this._prevOwner.set(this.game.grid.owner);
+    this.channel.send({ type: "broadcast", event: "snap", payload: snap });
+  }
+
+  /**
+   * Local input → host (or apply directly if host).
+   * @param {{dir?: string, boost?: boolean, slot?: number, heli?: boolean, place?: string, tp?: number[]}} input
+   */
+  sendInput(input) {
+    this._lastInput = { ...input, peerId: this.peerId, at: Date.now() };
+    if (this.isHost) {
+      this._onInput(this._lastInput);
+      return;
+    }
+    this.channel?.send({ type: "broadcast", event: "input", payload: this._lastInput });
+  }
+
+  /** Per-frame pump from main loop. */
+  update(dt) {
+    if (!this.active) return;
+    if (this.isHost) {
+      // Host already runs game.update from main; just broadcast
+      this._snapTimer += dt;
+      if (this._snapTimer >= NET.snapshotMs) {
+        this._snapTimer = 0;
+        this._sendSnap(false);
+      }
+      if (Date.now() % 2000 < dt) this._broadcastHost();
+    } else {
+      // Client: detect host silence → claim host
+      if (Date.now() - this._lastHostBeat > NET.hostTimeoutMs) {
+        this._electHost();
+        if (this.isHost) {
+          this.setStatus("host");
+          this._reconcileHumansAndBots();
+          this._broadcastHost();
+          this._sendSnap(true);
+        }
+      }
+      this._inputTimer += dt;
+      if (this._inputTimer >= NET.inputHeartbeatMs && this._lastInput) {
+        this._inputTimer = 0;
+        this.channel?.send({ type: "broadcast", event: "input", payload: this._lastInput });
+      }
+    }
+  }
+
+  async leave() {
+    this.active = false;
+    this.connected = false;
+    if (this.channel) {
+      try {
+        await this.channel.untrack();
+        await this.channel.unsubscribe();
+      } catch {
+        /* ignore */
+      }
+      this.channel = null;
+    }
+    this.peers.clear();
+    this.isHost = false;
+    this.hostId = null;
+    this.setStatus("idle");
+  }
+}
+
+function rleCloakFor(game, territoryId) {
+  // Compact list of cloaked cell indices for the owner only
+  const idx = [];
+  const c = game.grid.cloak;
+  for (let i = 0; i < c.length; i++) if (c[i] === territoryId) idx.push(i);
+  return idx.length > 800 ? idx.slice(0, 800) : idx;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function waitUntil(pred, ms) {
+  return new Promise((resolve) => {
+    const start = Date.now();
+    const iv = setInterval(() => {
+      if (pred()) {
+        clearInterval(iv);
+        resolve(true);
+      } else if (Date.now() - start > ms) {
+        clearInterval(iv);
+        resolve(false);
+      }
+    }, 50);
+  });
+}
