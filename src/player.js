@@ -1,4 +1,4 @@
-import { CONFIG, DIRS, opposite } from "./config.js";
+import { CONFIG, DIRS, opposite, prefersReducedMotion } from "./config.js";
 
 let nextEntityId = 1;
 
@@ -33,6 +33,20 @@ export class Player {
     this.nextDir = dir;
     this.alive = true;
     this.outside = false;
+
+    /** Render glide — float cells; sim stays integer x/y */
+    this.drawX = spawn.x;
+    this.drawY = spawn.y;
+    this.fromX = spawn.x;
+    this.fromY = spawn.y;
+    this.toX = spawn.x;
+    this.toY = spawn.y;
+    this.moveFrac = 1;
+    this._cellMs = CONFIG.tickMs;
+    /** @type {Array<{x:number,y:number,ms:number}>} */
+    this._visQueue = [];
+    /** False until first pose is applied (avoids glide-from-origin on join). */
+    this._visReady = true;
 
     /** Collision trail for enemies (may be wide while boosting) */
     /** @type {Array<{x:number,y:number}>} */
@@ -111,6 +125,7 @@ export class Player {
     this.alive = true;
     this.outside = false;
     this.clearTrail();
+    this.snapVisual(spawn.x, spawn.y);
     this.justClaimed = 0;
     this.respawnAt = 0;
     this.aliveTicks = 0;
@@ -131,6 +146,162 @@ export class Player {
     this.revealedTicks = 0;
     // keep inventory + boost meter across bot respawns lightly
     this.boostMeter = Math.max(this.boostMeter, 0.35);
+  }
+
+  /** Instant visual = logical (respawn, teleport, reduced motion). */
+  snapVisual(x = this.x, y = this.y) {
+    this.fromX = x;
+    this.fromY = y;
+    this.toX = x;
+    this.toY = y;
+    this.drawX = x;
+    this.drawY = y;
+    this.moveFrac = 1;
+    this._visQueue.length = 0;
+  }
+
+  /**
+   * Queue a constant-rate axis-aligned glide to the next cell (sim already set x/y).
+   * @param {number} fromX
+   * @param {number} fromY
+   * @param {number} toX
+   * @param {number} toY
+   * @param {number} [cellMs]
+   */
+  queueCellGlide(fromX, fromY, toX, toY, cellMs = CONFIG.tickMs) {
+    if (prefersReducedMotion()) {
+      this.snapVisual(toX, toY);
+      return;
+    }
+    const ms = Math.max(40, cellMs);
+    // First queued hop after being idle: anchor from the prior cell
+    if (this.moveFrac >= 1 && !this._visQueue.length) {
+      this.fromX = fromX;
+      this.fromY = fromY;
+      this.drawX = fromX;
+      this.drawY = fromY;
+      this.toX = toX;
+      this.toY = toY;
+      this._cellMs = ms;
+      this.moveFrac = 0;
+      return;
+    }
+    this._visQueue.push({ x: toX, y: toY, ms });
+  }
+
+  /**
+   * Snapshot / net target: glide at constant cells/sec; snap on teleports.
+   * @param {number} nx
+   * @param {number} ny
+   * @param {{x:number,y:number}|null} [dir]
+   */
+  setNetVisualTarget(nx, ny, dir = null) {
+    const tx = nx | 0;
+    const ty = ny | 0;
+    if (prefersReducedMotion()) {
+      this.x = tx;
+      this.y = ty;
+      this.snapVisual(tx, ty);
+      return;
+    }
+    const dx = tx - this.x;
+    const dy = ty - this.y;
+    const dist = Math.abs(dx) + Math.abs(dy);
+    if (dist === 0) {
+      // Same cell — keep gliding if mid-segment
+      this.x = tx;
+      this.y = ty;
+      return;
+    }
+    // Respawn / warp / huge catch-up
+    if (dist > 4) {
+      this.x = tx;
+      this.y = ty;
+      this.snapVisual(tx, ty);
+      return;
+    }
+    const cellMs = CONFIG.tickMs / Math.max(0.35, this.speedMul() || CONFIG.baseSpeed);
+    // Walk Manhattan steps so remotes don't cut corners
+    let cx = this.x;
+    let cy = this.y;
+    this.x = tx;
+    this.y = ty;
+    const stepX = dx === 0 ? 0 : dx > 0 ? 1 : -1;
+    const stepY = dy === 0 ? 0 : dy > 0 ? 1 : -1;
+    // Prefer moving along reported facing first when axis-aligned-ish
+    const preferX = dir && Math.abs(dir.x) > Math.abs(dir.y);
+    const run = (horizontalFirst) => {
+      if (horizontalFirst) {
+        while (cx !== tx) {
+          const nx0 = cx;
+          const ny0 = cy;
+          cx += stepX;
+          this.queueCellGlide(nx0, ny0, cx, cy, cellMs);
+        }
+        while (cy !== ty) {
+          const nx0 = cx;
+          const ny0 = cy;
+          cy += stepY;
+          this.queueCellGlide(nx0, ny0, cx, cy, cellMs);
+        }
+      } else {
+        while (cy !== ty) {
+          const nx0 = cx;
+          const ny0 = cy;
+          cy += stepY;
+          this.queueCellGlide(nx0, ny0, cx, cy, cellMs);
+        }
+        while (cx !== tx) {
+          const nx0 = cx;
+          const ny0 = cy;
+          cx += stepX;
+          this.queueCellGlide(nx0, ny0, cx, cy, cellMs);
+        }
+      }
+    };
+    run(preferX || (dx !== 0 && dy === 0));
+  }
+
+  /** Advance render glide every animation frame. Linear only — no easing. */
+  advanceVisual(dtMs) {
+    if (prefersReducedMotion()) {
+      this.snapVisual(this.x, this.y);
+      return;
+    }
+    let left = Math.max(0, dtMs);
+    let guard = 0;
+    while (left > 0 && guard++ < 12) {
+      if (this.moveFrac >= 1) {
+        if (!this._visQueue.length) {
+          this.drawX = this.x;
+          this.drawY = this.y;
+          this.fromX = this.x;
+          this.fromY = this.y;
+          this.toX = this.x;
+          this.toY = this.y;
+          break;
+        }
+        const next = this._visQueue.shift();
+        this.fromX = this.drawX;
+        this.fromY = this.drawY;
+        this.toX = next.x;
+        this.toY = next.y;
+        this._cellMs = Math.max(40, next.ms);
+        this.moveFrac = 0;
+      }
+      const need = (1 - this.moveFrac) * this._cellMs;
+      if (left >= need) {
+        left -= need;
+        this.moveFrac = 1;
+        this.drawX = this.toX;
+        this.drawY = this.toY;
+      } else {
+        this.moveFrac += left / this._cellMs;
+        left = 0;
+        this.drawX = this.fromX + (this.toX - this.fromX) * this.moveFrac;
+        this.drawY = this.fromY + (this.toY - this.fromY) * this.moveFrac;
+      }
+    }
   }
 
   setDirection(dir) {

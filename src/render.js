@@ -332,20 +332,32 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
-    // Trails — soft rounded beads with rim
+    // Trails — soft rounded beads with rim; tip glides with the head
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive || !p.trail.length) continue;
       if (p.effectivelyInvisible && p !== focus) continue;
+      const gliding = !effects.reduced && p.moveFrac < 1;
+      const tipOffX = gliding ? p.drawX - p.x : 0;
+      const tipOffY = gliding ? p.drawY - p.y : 0;
+      const sideA = { x: p.x - p.dir.y, y: p.y + p.dir.x };
+      const sideB = { x: p.x + p.dir.y, y: p.y - p.dir.x };
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         const pulse = effects.reduced
           ? 0.9
           : 0.78 + 0.22 * Math.sin((t + now * 0.01) * 0.35);
         ctx.globalAlpha = p.effectivelyInvisible ? pulse * 0.5 : pulse;
+        const isTip =
+          gliding &&
+          ((c.x === p.x && c.y === p.y) ||
+            (c.x === sideA.x && c.y === sideA.y) ||
+            (c.x === sideB.x && c.y === sideB.y));
+        const gx = c.x + (isTip ? tipOffX : 0);
+        const gy = c.y + (isTip ? tipOffY : 0);
         const pad = cell * 0.16;
-        const bx = c.x * cell + pad;
-        const by = c.y * cell + pad;
+        const bx = gx * cell + pad;
+        const by = gy * cell + pad;
         const bw = cell - pad * 2;
         ctx.fillStyle = "rgba(10,14,20,0.18)";
         roundRect(ctx, bx + 1, by + 1.5, bw, bw, cell * 0.18);
@@ -360,13 +372,15 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
-    // Heads + name tags — shaded discs
+    // Heads + name tags — shaded discs (drawX/drawY = constant-rate glide)
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive) continue;
       if (p.effectivelyInvisible && p !== focus) continue;
-      const x = p.x * cell;
-      const y = p.y * cell;
+      const dx = effects.reduced ? p.x : p.drawX;
+      const dy = effects.reduced ? p.y : p.drawY;
+      const x = dx * cell;
+      const y = dy * cell;
       const cx = x + cell / 2;
       const cy = y + cell / 2;
       const r = cell * (p.flying ? 0.5 : 0.44);
@@ -435,9 +449,9 @@ export class Renderer {
       const showTag =
         p === focus ||
         p.isHuman ||
-        (focus && Math.hypot(p.x - focus.x, p.y - focus.y) < 14);
+        (focus && Math.hypot(dx - focus.drawX, dy - focus.drawY) < 14);
       if (showTag) {
-        const nearTop = p.y <= 2;
+        const nearTop = dy <= 2;
         drawNameTag(ctx, p.name, cx, nearTop ? y + cell + 2 : y - cell * 0.05, p === focus, nearTop);
       }
     }

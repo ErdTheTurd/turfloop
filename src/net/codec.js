@@ -116,12 +116,13 @@ export function buildSnapshot(game, opts = {}) {
     const invis = p.effectivelyInvisible;
     const isLocal = p.netPeerId && p.netPeerId === opts.localPeerId;
     /** @type {Record<string, unknown>} */
+    const ctrl = p.isBot ? "bot" : p.netPeerId ? "remote" : p.controller === "human" ? "human" : "remote";
     const row = {
       eid: p.entityId,
       sid: p.id,
       peer: p.netPeerId || null,
       name: p.baseName || p.name,
-      ctrl: p.controller,
+      ctrl,
       team: p.team,
       alive: p.alive,
       owned: p.cellsOwned,
@@ -143,12 +144,6 @@ export function buildSnapshot(game, opts = {}) {
       row.out = p.outside;
       row.tr = packTrail(p.trail);
       row.tc = packTrail(p.trailCore, 80);
-    }
-    if (isLocal) {
-      row.inv = p.inventory.slice();
-      row.invisT = p.invisTicks;
-      row.heliF = p.heliFuel;
-      row.heliCd = p.heliCooldown;
     }
     players.push(row);
   }
@@ -239,32 +234,43 @@ export function applySnapshot(game, snap, localPeerId, scratch = {}) {
 
   const seen = new Set();
   for (const row of snap.players || []) {
-    let p =
-      (row.peer && byPeer.get(row.peer)) ||
-      byEid.get(row.eid) ||
-      null;
+    const isLocal = !!(row.peer && row.peer === localPeerId);
+    let p = null;
+    if (row.peer && byPeer.has(row.peer)) {
+      p = byPeer.get(row.peer);
+    } else if (isLocal && game.human) {
+      p = game.human;
+    } else if (row.eid != null && byEid.has(row.eid)) {
+      const cand = byEid.get(row.eid);
+      // Refuse cross-binding: local row must not attach to a bot, and local human
+      // must not absorb someone else's row.
+      const conflict =
+        (isLocal && cand.isBot) ||
+        (!isLocal && cand === game.human) ||
+        (cand.netPeerId && row.peer && cand.netPeerId !== row.peer) ||
+        (cand.netPeerId && !row.peer && cand.netPeerId === localPeerId);
+      if (!conflict) p = cand;
+    }
     if (!p) {
       p = game._netSpawnFromWire(row, localPeerId);
+      if (p?.netPeerId) byPeer.set(p.netPeerId, p);
+      if (p) byEid.set(p.entityId, p);
     }
     if (!p) continue;
     seen.add(p);
     game._netApplyPlayerRow(p, row, localPeerId);
+    if (p.netPeerId) byPeer.set(p.netPeerId, p);
   }
 
-  // Drop players missing from snapshot (left)
+  // Drop players missing from snapshot
   for (const p of [...game.players]) {
-    if (p.controller === "bot" || p.netPeerId || p.isHuman) {
-      if (!seen.has(p) && p.netPeerId && p.netPeerId !== localPeerId) {
-        game._netRemovePlayer(p);
-      }
-    }
-  }
-  // Also remove bots not in snapshot
-  for (const p of [...game.players]) {
-    if (p.isBot && !seen.has(p)) game._netRemovePlayer(p);
+    if (seen.has(p)) continue;
+    if (p.netPeerId === localPeerId) continue; // never drop local seat mid-apply
+    game._netRemovePlayer(p);
   }
 
-  game.human = game.players.find((p) => p.netPeerId === localPeerId) || game.human;
+  const local = game.players.find((p) => p.netPeerId === localPeerId);
+  if (local) game._netClaimLocal(local);
 
   game.pickups = (snap.pickups || []).map((p) => ({ ...p }));
 
@@ -303,8 +309,20 @@ export function applySnapshot(game, snap, localPeerId, scratch = {}) {
   if (selfBag && game.human) {
     const p = game.human;
     if (selfBag.x != null) {
-      p.x = selfBag.x | 0;
-      p.y = selfBag.y | 0;
+      const nx = selfBag.x | 0;
+      const ny = selfBag.y | 0;
+      const manhattan = Math.abs(nx - p.x) + Math.abs(ny - p.y);
+      if (!p._visReady || manhattan > 4) {
+        p.x = nx;
+        p.y = ny;
+        p.snapVisual(nx, ny);
+        p._visReady = true;
+      } else if (manhattan > 0) {
+        p.setNetVisualTarget(nx, ny, p.dir);
+      } else {
+        p.x = nx;
+        p.y = ny;
+      }
     }
     if (selfBag.dir) {
       const d = dirFromName(selfBag.dir);

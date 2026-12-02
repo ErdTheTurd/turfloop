@@ -596,7 +596,8 @@ function showTip(id) {
   if (tipTitle) tipTitle.textContent = copy.title;
   if (tipBody) tipBody.textContent = copy.body;
   tipOverlay.classList.remove("hidden");
-  input.setEnabled(false);
+  // Solo: pause input. Multiplayer: keep steering — don't stall the room.
+  if (!mpActive) input.setEnabled(false);
 }
 
 function hideTip() {
@@ -678,10 +679,13 @@ function frame(ts) {
 
   if (mpActive && mp) mp.update(dt);
 
-  if (!activeTip) {
+  // In multiplayer, tips must NOT pause the shared sim (host ticks for everyone).
+  const tipPausesSim = !!(activeTip && !mpActive);
+  if (!tipPausesSim) {
     if (mpActive && mp && !mp.isHost) {
-      // Client: host drives sim; only animate effects locally
+      // Client: host drives sim; animate effects + head glide locally
       game.effects.update(dt / 1000);
+      game.advanceVisuals(dt);
       if (game._terrainDirty) {
         renderer.terrainDirty = true;
         game._terrainDirty = false;
@@ -691,15 +695,17 @@ function frame(ts) {
       game.update(dt);
     } else if (game.players.length) {
       game.effects.update(dt / 1000);
+      game.advanceVisuals(dt);
     }
   } else if (game.players.length) {
     game.effects.update(dt / 1000);
+    game.advanceVisuals(dt);
   }
 
   if (!activeTip && game.running && !game.over) considerContextualTips();
 
   if (game.over && !showingOver) showOver();
-  if (game.human) renderer.follow(game.human.x, game.human.y, false);
+  if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
 
   const edgeDist = game.humanEdgeDistance();
   renderer.draw({
