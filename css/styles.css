@@ -156,7 +156,7 @@ body {
   position: absolute;
   left: 50%;
   /* Optical center of Nunito ExtraBold o counter */
-  top: 0.52em;
+  top: 0.54em;
   width: 0.2em;
   height: 0.2em;
   margin: 0;
@@ -598,7 +598,7 @@ body {
 .brand-mark-o-fill {
   position: absolute;
   left: 50%;
-  top: 0.52em;
+  top: 0.54em;
   width: 0.2em;
   height: 0.2em;
   border-radius: 50%;
