@@ -6,6 +6,11 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Game } from "../src/game.js";
 import { CONFIG, DIRS } from "../src/config.js";
+import {
+  makeTurret,
+  makeMine,
+  captureTurretsInTerritory,
+} from "../src/structures.js";
 
 const HUMAN_R = CONFIG.startTerritory + CONFIG.humanStartBonus;
 
@@ -69,7 +74,7 @@ describe("idle player", () => {
 describe("boost trail", () => {
   it("writes a wide collision trail but claims as 1-wide", () => {
     const g = new Game();
-    g.start("Tester", { seed: 11, botCount: 0, freezeTicks: 0 });
+    g.start("Tester", { seed: 11, botCount: 0, freezeTicks: 0, skipStructures: true });
 
     function stepBoost() {
       for (const p of g.players) p.moveAcc = 0;
@@ -95,12 +100,37 @@ describe("boost trail", () => {
     const core = g.human.trailCore.slice();
     const before = g.grid.countOwner(g.human.territoryId);
     g.grid.claimLoop(g.human.territoryId, core, []);
-    // Wide-only cell adjacent to a straight boosted run is outside the 1-wide polyline
-    // and should remain empty unless it was already owned.
     if (g.grid.get(side.x, side.y) !== g.human.territoryId) {
       assert.equal(g.grid.get(side.x, side.y), 0, "boost width must not paint perimeter");
     }
     assert.ok(g.grid.countOwner(g.human.territoryId) >= before);
+  });
+
+  it("does not self-kill on boost side-width when turning", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 11, botCount: 0, freezeTicks: 0, skipStructures: true });
+
+    function stepBoost() {
+      for (const p of g.players) p.moveAcc = 0;
+      g.human.wantBoost = true;
+      g.human.boostMeter = 1;
+      g.step();
+      for (const p of g.players) p.moveAcc = 0;
+    }
+
+    // Leave land boosting, then turn into what would be a side-band cell
+    for (let i = 0; i < HUMAN_R + 4; i++) {
+      g.setHumanDir(DIRS.RIGHT);
+      stepBoost();
+    }
+    assert.equal(g.human.outside, true);
+    assert.ok(g.human.trail.length > g.human.trailCore.length);
+    g.setHumanDir(DIRS.UP);
+    stepBoost();
+    g.setHumanDir(DIRS.LEFT);
+    stepBoost();
+    assert.equal(g.human.alive, true, g.overReason || "died on wide self-collision");
+    assert.notEqual(g.overReason, "Ran into your own trail");
   });
 });
 
@@ -269,7 +299,7 @@ describe("scripted claim loop", () => {
 describe("freeze input buffer", () => {
   it("applies a countdown direction on the first moving tick", () => {
     const g = new Game();
-    g.start("Tester", { seed: 5, botCount: 0, freezeTicks: 5 });
+    g.start("Tester", { seed: 5, botCount: 0, freezeTicks: 5, skipStructures: true });
     g.setHumanDir(DIRS.UP);
     const x0 = g.human.x;
     const y0 = g.human.y;
@@ -277,5 +307,100 @@ describe("freeze input buffer", () => {
     stepOnce(g);
     assert.equal(g.human.x, x0);
     assert.equal(g.human.y, y0 - 1);
+  });
+});
+
+describe("turret capture", () => {
+  it("transfers ownership when a loop encloses the turret", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 9, botCount: 0, freezeTicks: 0, skipStructures: true });
+    const tx = g.human.x + HUMAN_R + 3;
+    const ty = g.human.y + 2;
+    const tur = makeTurret(tx, ty, null, null);
+    g.structures.push(tur);
+    g.grid.paintBlob(tx, ty, 2, g.human.territoryId, false);
+    const n = captureTurretsInTerritory(g.structures, g.grid, g.human.territoryId, null);
+    assert.ok(n >= 1);
+    assert.equal(tur.ownerId, g.human.territoryId);
+  });
+});
+
+describe("mine visibility", () => {
+  it("is owner-only unless detector range reaches it", () => {
+    const g = new Game();
+    g.start("Tester", {
+      seed: 10,
+      botCount: 1,
+      freezeTicks: 0,
+      skipStructures: true,
+      upgrades: { mine_detector: 1, helicopter: 0, rally_flag: 0, loadout_slots: 0 },
+    });
+    const bot = g.players[1];
+    const mine = makeMine(bot.x + 2, bot.y, bot.territoryId, null);
+    g.structures.push(mine);
+    assert.equal(g.detectorRange, CONFIG.mineDetectorRanges[1]);
+    assert.equal(mine.ownerId, bot.territoryId);
+    assert.notEqual(mine.ownerId, g.human.territoryId);
+    const near = makeMine(g.human.x + 1, g.human.y, bot.territoryId, null);
+    g.structures.push(near);
+    assert.ok(Math.hypot(near.x - g.human.x, near.y - g.human.y) <= g.detectorRange);
+  });
+});
+
+describe("helicopter", () => {
+  it("flies with no trail and no claim, can drop into foreign land", () => {
+    const g = new Game();
+    g.start("Tester", {
+      seed: 12,
+      botCount: 1,
+      freezeTicks: 0,
+      skipStructures: true,
+      upgrades: { mine_detector: 0, helicopter: 1, rally_flag: 0, loadout_slots: 0 },
+    });
+    for (let i = 0; i < HUMAN_R + 2; i++) {
+      g.setHumanDir(DIRS.RIGHT);
+      stepOnce(g);
+    }
+    assert.ok(g.human.trail.length > 0);
+    assert.equal(g.toggleHelicopter(), true);
+    assert.equal(g.human.flying, true);
+    assert.equal(g.human.trail.length, 0);
+    const bot = g.players[1];
+    g.human.x = bot.x;
+    g.human.y = bot.y;
+    g.human.dir = DIRS.RIGHT;
+    g.human.nextDir = DIRS.RIGHT;
+    stepOnce(g);
+    assert.equal(g.human.alive, true);
+    assert.equal(g.human.flying, true);
+    assert.equal(g.human.trail.length, 0);
+    assert.equal(g.toggleHelicopter(), true);
+    assert.equal(g.human.flying, false);
+    assert.ok(g.human.landVulnTicks > 0);
+    assert.equal(g.grid.get(g.human.x, g.human.y) === g.human.territoryId, false);
+  });
+});
+
+describe("loadout slots", () => {
+  it("starts the round holding configured power-ups", () => {
+    const g = new Game();
+    g.start("Tester", {
+      seed: 13,
+      botCount: 0,
+      freezeTicks: 0,
+      skipStructures: true,
+      startLoadout: ["speed", "shield"],
+      upgrades: { mine_detector: 0, helicopter: 0, rally_flag: 0, loadout_slots: 2 },
+    });
+    assert.equal(g.human.inventory.length, 2);
+    assert.ok(g.human.inventory.includes("speed"));
+    assert.ok(g.human.inventory.includes("shield"));
+  });
+});
+
+describe("cloak duration", () => {
+  it("uses a short tuned window, not multi-minute", () => {
+    assert.ok(CONFIG.invisMaxTicks < 200, "cloak should be tens of seconds max");
+    assert.ok(CONFIG.invisMinTicks >= 40);
   });
 });

@@ -69,9 +69,8 @@ export function chooseBotDir(bot, grid, players, tick, game = null) {
   const persona = bot.persona;
   const agg = botAggression(tick);
   const human = humanPlayer(players);
-  void game;
 
-  const dangerDir = avoidImmediateDeath(bot, grid, players, rng, human, agg);
+  const dangerDir = avoidImmediateDeath(bot, grid, players, rng, human, agg, game);
   if (dangerDir) return dangerDir;
 
   // Hard keep-away bubble while aggression is still warming up
@@ -162,19 +161,19 @@ function shouldReturn(bot, persona, rng, agg) {
   return len > 16 && rng() < 0.28;
 }
 
-function avoidImmediateDeath(bot, grid, players, rng, human, agg) {
+function avoidImmediateDeath(bot, grid, players, rng, human, agg, game = null) {
   const nx = bot.x + bot.dir.x;
   const ny = bot.y + bot.dir.y;
-  const nextBad = isFatalCell(bot, nx, ny, grid, players, agg);
+  const nextBad = isFatalCell(bot, nx, ny, grid, players, agg, game);
   // Early: treat stepping deep into human land as something to avoid (not fatal, but redirect)
   if (!nextBad && human && human.alive && agg < 0.55) {
-    if (grid.inBounds(nx, ny) && grid.get(nx, ny) === human.id && rng() < 0.85 - agg) {
+    if (grid.inBounds(nx, ny) && grid.get(nx, ny) === human.territoryId && rng() < 0.85 - agg) {
       return steerAwayFrom(bot, human.x, human.y, grid, rng);
     }
   }
   if (!nextBad) {
     if (bot.outside && bot.trail.length > 12) {
-      const open = countOpen(bot, bot.dir, grid, players, agg);
+      const open = countOpen(bot, bot.dir, grid, players, agg, game);
       if (open <= 1 && rng() < 0.85) return steerHome(bot, grid, rng);
     }
     return null;
@@ -186,11 +185,11 @@ function avoidImmediateDeath(bot, grid, players, rng, human, agg) {
   for (const d of opts) {
     const x = bot.x + d.x;
     const y = bot.y + d.y;
-    if (isFatalCell(bot, x, y, grid, players, agg)) continue;
+    if (isFatalCell(bot, x, y, grid, players, agg, game)) continue;
     let score = 2;
-    if (grid.inBounds(x, y) && grid.get(x, y) === bot.id) score += 5;
+    if (grid.inBounds(x, y) && grid.get(x, y) === bot.territoryId) score += 5;
     if (bot.outside && towardHomeScore(bot, d) > 0) score += 3;
-    if (human && human.alive && agg < 0.5 && grid.inBounds(x, y) && grid.get(x, y) === human.id) {
+    if (human && human.alive && agg < 0.5 && grid.inBounds(x, y) && grid.get(x, y) === human.territoryId) {
       score -= 6;
     }
     score += rng() * 0.5;
@@ -202,14 +201,28 @@ function avoidImmediateDeath(bot, grid, players, rng, human, agg) {
   return best || randomSafeDir(bot, rng);
 }
 
-function isFatalCell(bot, x, y, grid, players, agg = 1) {
+function isFatalCell(bot, x, y, grid, players, agg = 1, game = null) {
   if (!grid.inBounds(x, y)) return true;
-  if (bot.hasTrailAt(x, y)) return true;
+  if (bot.hasCoreTrailAt(x, y)) return true;
+  if (game?.structures) {
+    for (const s of game.structures) {
+      if (s.kind !== "wall" || !s.cells) continue;
+      if (s.ownerId === bot.territoryId) continue;
+      if (bot.team && s.team && bot.team === s.team) continue;
+      if (s.cells.some((c) => c.x === x && c.y === y)) return true;
+    }
+    for (const s of game.structures) {
+      if (s.kind !== "turret" || s.ownerId == null) continue;
+      if (s.ownerId === bot.territoryId) continue;
+      if (bot.team && s.team && bot.team === s.team) continue;
+      if (Math.hypot(s.x - x, s.y - y) <= 4) return true;
+    }
+  }
   for (let i = 0; i < players.length; i++) {
     const p = players[i];
     if (!p.alive || p === bot) continue;
+    if (p.flying) continue;
     if (p.hasTrailAt(x, y)) {
-      // Early: steer around the human's trail instead of farming free cuts
       if (p.isHuman && agg < 0.5) return true;
       return false;
     }
@@ -218,13 +231,13 @@ function isFatalCell(bot, x, y, grid, players, agg = 1) {
   return false;
 }
 
-function countOpen(bot, dir, grid, players, agg = 1) {
+function countOpen(bot, dir, grid, players, agg = 1, game = null) {
   let n = 0;
   for (const d of DIR_LIST) {
     if (opposite(dir, d) && d !== dir) continue;
     const x = bot.x + d.x;
     const y = bot.y + d.y;
-    if (!isFatalCell(bot, x, y, grid, players, agg)) n++;
+    if (!isFatalCell(bot, x, y, grid, players, agg, game)) n++;
   }
   return n;
 }
@@ -243,7 +256,7 @@ function steerHome(bot, grid, rng) {
   const r = 18;
   for (let y = Math.max(0, bot.y - r); y <= Math.min(grid.rows - 1, bot.y + r); y++) {
     for (let x = Math.max(0, bot.x - r); x <= Math.min(grid.cols - 1, bot.x + r); x++) {
-      if (grid.get(x, y) !== bot.id) continue;
+      if (grid.get(x, y) !== bot.territoryId) continue;
       const d = Math.abs(x - bot.x) + Math.abs(y - bot.y);
       if (d < best && d > 0) {
         best = d;
@@ -263,7 +276,7 @@ function steerHome(bot, grid, rng) {
   for (const d of opts) {
     const nx = bot.x + d.x;
     const ny = bot.y + d.y;
-    if (grid.inBounds(nx, ny) && !bot.hasTrailAt(nx, ny)) return d;
+    if (grid.inBounds(nx, ny) && !bot.hasCoreTrailAt(nx, ny)) return d;
   }
   return opts[0] || bot.dir;
 }
@@ -279,7 +292,7 @@ function steerAwayFrom(bot, tx, ty, grid, rng) {
   for (const d of opts) {
     const x = bot.x + d.x;
     const y = bot.y + d.y;
-    if (grid.inBounds(x, y) && !bot.hasTrailAt(x, y)) return d;
+    if (grid.inBounds(x, y) && !bot.hasCoreTrailAt(x, y)) return d;
   }
   return opts[0] || bot.dir;
 }
@@ -292,8 +305,8 @@ function leaveTerritory(bot, grid, rng, human, agg) {
     let s = rng();
     if (!grid.inBounds(x, y)) s -= 10;
     else if (grid.get(x, y) === 0) s += 3;
-    else if (human && grid.get(x, y) === human.id) s -= agg < 0.55 ? 8 : 1;
-    else if (grid.get(x, y) !== bot.id) s += 0.4 + agg;
+    else if (human && grid.get(x, y) === human.territoryId) s -= agg < 0.55 ? 8 : 1;
+    else if (grid.get(x, y) !== bot.territoryId) s += 0.4 + agg;
     else s -= 0.5;
     // Early: bias away from human
     if (human && human.alive && agg < 0.45) {
@@ -316,12 +329,12 @@ function patrolEdge(bot, grid, rng, human, agg) {
     const x = bot.x + d.x;
     const y = bot.y + d.y;
     if (!grid.inBounds(x, y)) continue;
-    const own = grid.get(x, y) === bot.id;
+    const own = grid.get(x, y) === bot.territoryId;
     let edge = 0;
     for (const n of DIR_LIST) {
       const nx = x + n.x;
       const ny = y + n.y;
-      if (!grid.inBounds(nx, ny) || grid.get(nx, ny) !== bot.id) edge++;
+      if (!grid.inBounds(nx, ny) || grid.get(nx, ny) !== bot.territoryId) edge++;
     }
     let score = (own ? 1 : -2) + edge * 0.8 + rng() * 0.3;
     if (human && human.alive && agg < 0.5) {
@@ -343,7 +356,7 @@ function expandAway(bot, grid, players, persona, rng, human, agg) {
   const r = 12;
   for (let y = Math.max(0, bot.y - r); y <= Math.min(grid.rows - 1, bot.y + r); y++) {
     for (let x = Math.max(0, bot.x - r); x <= Math.min(grid.cols - 1, bot.x + r); x++) {
-      if (grid.get(x, y) === bot.id) {
+      if (grid.get(x, y) === bot.territoryId) {
         cx += x;
         cy += y;
         n++;
@@ -388,15 +401,15 @@ function expandAway(bot, grid, players, persona, rng, human, agg) {
 function safeStep(bot, d, grid) {
   const x = bot.x + d.x;
   const y = bot.y + d.y;
-  return grid.inBounds(x, y) && !bot.hasTrailAt(x, y);
+  return grid.inBounds(x, y) && !bot.hasCoreTrailAt(x, y);
 }
 
 function pen(bot, d, grid, human, agg) {
   const x = bot.x + d.x;
   const y = bot.y + d.y;
   if (!grid.inBounds(x, y)) return 100;
-  if (bot.hasTrailAt(x, y)) return 100;
-  if (human && human.alive && grid.get(x, y) === human.id && agg < 0.6) return 40;
+  if (bot.hasCoreTrailAt(x, y)) return 100;
+  if (human && human.alive && grid.get(x, y) === human.territoryId && agg < 0.6) return 40;
   return 0;
 }
 

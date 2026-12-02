@@ -56,7 +56,7 @@ export class Renderer {
       this.terrain.height = h;
     }
     this.terrainCtx = this.terrain.getContext("2d", { alpha: false });
-    this._ownerCache = new Uint8Array(CONFIG.cols * CONFIG.rows);
+    this._ownerCache = new Uint16Array(CONFIG.cols * CONFIG.rows);
     this.terrainDirty = true;
   }
 
@@ -135,7 +135,11 @@ export class Renderer {
     }
     ctx.stroke();
 
-    if (this._ownerCache) this._ownerCache.set(grid.owner);
+    if (this._ownerCache) {
+      for (let i = 0; i < grid.owner.length; i++) {
+        this._ownerCache[i] = grid.owner[i] | (grid.cloak[i] << 8);
+      }
+    }
     this.terrainDirty = false;
   }
 
@@ -144,13 +148,27 @@ export class Renderer {
    * @param {Map<number, string>} colorById
    */
   syncTerrain(grid, colorById, viewerTerritoryId = null) {
-    // Cloak + owner changes — rebuild when dirty volume is high
     if (!this.terrainCtx || !this._ownerCache || this.terrainDirty) {
       this.rebuildTerrain(grid, colorById, viewerTerritoryId);
+      this._lastViewerId = viewerTerritoryId;
       return;
     }
-    // Always rebuild if cloak changed for viewer (simple + correct)
-    this.rebuildTerrain(grid, colorById, viewerTerritoryId);
+    if (this._lastViewerId !== viewerTerritoryId) {
+      this.rebuildTerrain(grid, colorById, viewerTerritoryId);
+      this._lastViewerId = viewerTerritoryId;
+      return;
+    }
+    // Cheap dirty check: only rebuild when owner/cloak bytes changed
+    const n = grid.owner.length;
+    let dirty = false;
+    for (let i = 0; i < n; i++) {
+      const v = grid.owner[i] | (grid.cloak[i] << 8);
+      if (this._ownerCache[i] !== v) {
+        dirty = true;
+        break;
+      }
+    }
+    if (dirty) this.rebuildTerrain(grid, colorById, viewerTerritoryId);
   }
 
   /**
@@ -199,6 +217,8 @@ export class Renderer {
     pickups = [],
     teleportAim = false,
     mode = "individual",
+    structures = [],
+    detectorRange = 0,
   }) {
     const ctx = this.ctx;
     const cell = this.cell;
@@ -267,6 +287,9 @@ export class Renderer {
       if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells) ctx.fillRect(0, ah - band, aw, band);
     }
 
+    // Structures (turrets / sentries / walls / mines)
+    this._drawStructures(ctx, cell, structures, focus, detectorRange, now, effects.reduced);
+
     // Pickups
     for (const pk of pickups) {
       const px = pk.x * cell + cell / 2;
@@ -313,13 +336,13 @@ export class Renderer {
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive || !p.trail.length) continue;
-      if (p.invisible && p !== focus) continue;
+      if (p.effectivelyInvisible && p !== focus) continue;
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         const pulse = effects.reduced
           ? 0.88
           : 0.72 + 0.28 * Math.sin((t + now * 0.01) * 0.35);
-        ctx.globalAlpha = p.invisible ? pulse * 0.55 : pulse;
+        ctx.globalAlpha = p.effectivelyInvisible ? pulse * 0.55 : pulse;
         const pad = cell * 0.14;
         roundRect(ctx, c.x * cell + pad, c.y * cell + pad, cell - pad * 2, cell - pad * 2, cell * 0.16);
         ctx.fillStyle = p.skin.trail;
@@ -332,17 +355,29 @@ export class Renderer {
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive) continue;
-      if (p.invisible && p !== focus) continue;
+      if (p.effectivelyInvisible && p !== focus) continue;
       const x = p.x * cell;
       const y = p.y * cell;
       const cx = x + cell / 2;
       const cy = y + cell / 2;
-      const r = cell * 0.42;
+      const r = cell * (p.flying ? 0.5 : 0.42);
 
       ctx.beginPath();
       ctx.arc(cx, cy + 1.5, r + 1.2, 0, Math.PI * 2);
       ctx.fillStyle = "rgba(10,14,20,0.32)";
       ctx.fill();
+
+      if (p.flying) {
+        ctx.globalAlpha = 0.92;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, r * 1.15, r * 0.55, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#2a3340";
+        ctx.fill();
+        ctx.strokeStyle = "#ffe066";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
 
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -353,7 +388,11 @@ export class Renderer {
       ctx.fillStyle = p.skin.head;
       ctx.fill();
       ctx.lineWidth = Math.max(2, cell * 0.09);
-      ctx.strokeStyle = p === focus ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.4)";
+      ctx.strokeStyle = p.flying
+        ? "rgba(255, 224, 102, 0.95)"
+        : p === focus
+          ? "rgba(255,255,255,0.92)"
+          : "rgba(255,255,255,0.4)";
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.stroke();
@@ -459,9 +498,108 @@ export class Renderer {
     }
     for (const p of players) {
       if (!p.alive) continue;
-      if (p.invisible && p !== focus) continue;
+      if (p.effectivelyInvisible && p !== focus) continue;
       mctx.fillStyle = p === focus ? "#fff" : p.skin.head;
       mctx.fillRect(p.x * sx - 1, p.y * sy - 1, Math.max(3, sx + 1), Math.max(3, sy + 1));
+    }
+  }
+
+  /**
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {number} cell
+   * @param {import('./structures.js').Structure[]} structures
+   * @param {import('./player.js').Player|null} focus
+   * @param {number} detectorRange
+   * @param {number} now
+   * @param {boolean} reduced
+   */
+  _drawStructures(ctx, cell, structures, focus, detectorRange, now, reduced) {
+    const viewerId = focus ? focus.territoryId : null;
+    for (const s of structures) {
+      if (s.kind === "wall" && s.cells) {
+        ctx.fillStyle = "rgba(40, 52, 64, 0.88)";
+        for (const c of s.cells) {
+          if (!Number.isFinite(c.x)) continue;
+          roundRect(ctx, c.x * cell + cell * 0.1, c.y * cell + cell * 0.1, cell * 0.8, cell * 0.8, cell * 0.12);
+          ctx.fill();
+        }
+        continue;
+      }
+
+      if (s.kind === "mine") {
+        const own = viewerId != null && s.ownerId === viewerId;
+        let show = own;
+        let alpha = own ? 0.9 : 0;
+        if (!own && focus && detectorRange > 0) {
+          const d = Math.hypot(s.x - focus.x, s.y - focus.y);
+          if (d <= detectorRange) {
+            show = true;
+            alpha = 0.2 + 0.45 * (1 - d / detectorRange);
+          }
+        }
+        if (!show) continue;
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(s.x * cell + cell / 2, s.y * cell + cell / 2, cell * 0.28, 0, Math.PI * 2);
+        ctx.fillStyle = own ? "#9ad7ff" : "#7a8a9a";
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        continue;
+      }
+
+      const cx = s.x * cell + cell / 2;
+      const cy = s.y * cell + cell / 2;
+      const owned = s.ownerId != null;
+      const color = owned ? (s.team === "blue" ? "#3f73ad" : s.team === "red" ? "#c75245" : "#586878") : "#6a7584";
+
+      if (s.kind === "turret") {
+        // Always show a readable range ring; stronger when owned / winding up
+        ctx.beginPath();
+        ctx.arc(cx, cy, CONFIG.turretRange * cell, 0, Math.PI * 2);
+        ctx.strokeStyle = owned ? "rgba(232, 137, 124, 0.38)" : "rgba(80, 92, 108, 0.45)";
+        ctx.lineWidth = 2;
+        if (!reduced) ctx.setLineDash([5, 5]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (owned && (s.windup || 0) > 0) {
+          const t = Math.min(1, (s.windup || 0) / CONFIG.turretWindupTicks);
+          ctx.beginPath();
+          ctx.arc(cx, cy, CONFIG.turretRange * cell * (0.55 + 0.45 * t), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 120, 80, ${0.4 + 0.55 * t})`;
+          ctx.lineWidth = 3.5;
+          ctx.stroke();
+        }
+        // Body — larger + amber lip so neutrals aren't "map dust"
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = owned ? color : "#5a6574";
+        ctx.fill();
+        ctx.strokeStyle = owned ? "#ffe066" : "#c9d2db";
+        ctx.lineWidth = Math.max(2.5, cell * 0.12);
+        ctx.stroke();
+        ctx.fillStyle = "#141a22";
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = owned ? "#ffe066" : "#eaf0f6";
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.08, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (s.kind === "sentry") {
+        ctx.beginPath();
+        ctx.arc(cx, cy, cell * 0.32, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = "#ff8fab";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        const z = s.zaps || 0;
+        ctx.fillStyle = "rgba(255,255,255,0.85)";
+        ctx.font = `700 ${Math.max(9, cell * 0.32)}px Outfit, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(CONFIG.sentryMaxZaps - z), cx, cy + 0.5);
+      }
     }
   }
 
@@ -479,7 +617,7 @@ export class Renderer {
 function paintOwnedCell(ctx, x, y, cell, fill, lip, cloaked = false) {
   const px = x * cell;
   const py = y * cell;
-  ctx.globalAlpha = cloaked ? 0.72 : 1;
+  // Cloaked land stays fully opaque for the owner — dashed rim marks the cloak
   ctx.fillStyle = fill;
   ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
   const lipW = Math.max(2, cell * 0.16);
@@ -490,10 +628,12 @@ function paintOwnedCell(ctx, x, y, cell, fill, lip, cloaked = false) {
   ctx.fillRect(px, py, cell + 0.5, Math.max(1.5, cell * 0.1));
   ctx.fillRect(px, py, Math.max(1.2, cell * 0.08), cell + 0.5);
   if (cloaked) {
-    ctx.strokeStyle = "rgba(255,255,255,0.25)";
-    ctx.strokeRect(px + 0.5, py + 0.5, cell - 1, cell - 1);
+    ctx.strokeStyle = "rgba(181, 155, 255, 0.85)";
+    ctx.lineWidth = Math.max(1.5, cell * 0.1);
+    ctx.setLineDash([Math.max(2, cell * 0.25), Math.max(2, cell * 0.2)]);
+    ctx.strokeRect(px + 1, py + 1, cell - 2, cell - 2);
+    ctx.setLineDash([]);
   }
-  ctx.globalAlpha = 1;
 }
 
 function drawNameTag(ctx, name, cx, headTop, emphasis, preferBelow = false) {

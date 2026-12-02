@@ -1,7 +1,7 @@
 import { DIRS } from "./config.js";
 
 /**
- * Keyboard + virtual stick / swipe / boost / inventory / teleport click.
+ * Keyboard + virtual stick / swipe / boost / inventory / heli / place / teleport.
  */
 export class Input {
   /**
@@ -9,24 +9,27 @@ export class Input {
    *   onDir: (dir: any) => void,
    *   onBoost?: (on: boolean) => void,
    *   onInventory?: (slot: number) => void,
-   *   onTeleportClick?: (clientX: number, clientY: number) => void,
+   *   onHeli?: () => void,
+   *   onAimClick?: (clientX: number, clientY: number) => void,
    *   isTouchUI: () => boolean,
-   *   isTeleportAiming?: () => boolean,
+   *   isAiming?: () => boolean,
    * }} opts
    */
   constructor(opts) {
     this.onDir = opts.onDir;
     this.onBoost = opts.onBoost || (() => {});
     this.onInventory = opts.onInventory || (() => {});
-    this.onTeleportClick = opts.onTeleportClick || (() => {});
+    this.onHeli = opts.onHeli || (() => {});
+    this.onAimClick = opts.onAimClick || (() => {});
     this.isTouchUI = opts.isTouchUI;
-    this.isTeleportAiming = opts.isTeleportAiming || (() => false);
+    this.isAiming = opts.isAiming || (() => false);
     this.enabled = false;
 
     this._stickBase = document.getElementById("stick-base");
     this._stickKnob = document.getElementById("stick-knob");
     this._touchZone = document.getElementById("touch-zone");
     this._boostBtn = document.getElementById("btn-boost");
+    this._heliBtn = document.getElementById("btn-heli");
 
     this._pointerId = null;
     this._originX = 0;
@@ -61,12 +64,27 @@ export class Input {
       this.onBoost(false);
       this._boostBtn?.classList.remove("is-active");
     });
+
+    this._heliBtn?.addEventListener("pointerdown", (e) => {
+      if (!this.enabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.onHeli();
+    });
   }
 
   setEnabled(on) {
     this.enabled = on;
     this._syncTouchVis();
     if (!on) this.onBoost(false);
+  }
+
+  setHeliVisible(on) {
+    if (!this._heliBtn) return;
+    if (on && this.enabled && this.isTouchUI()) this._heliBtn.classList.remove("hidden");
+    else if (!this.isTouchUI()) this._heliBtn.classList.add("hidden");
+    else if (!on) this._heliBtn.classList.add("hidden");
+    this._heliAvailable = on;
   }
 
   _syncTouchVis() {
@@ -79,6 +97,10 @@ export class Input {
       if (this.enabled && touch) this._boostBtn.classList.remove("hidden");
       else this._boostBtn.classList.add("hidden");
     }
+    if (this._heliBtn) {
+      if (this.enabled && touch && this._heliAvailable) this._heliBtn.classList.remove("hidden");
+      else this._heliBtn.classList.add("hidden");
+    }
     this._resetStick();
   }
 
@@ -88,11 +110,22 @@ export class Input {
 
   _onKeyDown(e) {
     if (!this.enabled) return;
-    if (this.isTeleportAiming()) return;
+    if (this.isAiming()) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.onAimClick(-1, -1); // cancel signal via out-of-bounds handled by caller
+      }
+      return;
+    }
     const k = e.key.toLowerCase();
     if (k === " " || k === "shift") {
       e.preventDefault();
       this.onBoost(true);
+      return;
+    }
+    if (k === "h") {
+      e.preventDefault();
+      this.onHeli();
       return;
     }
     if (k >= "1" && k <= "5") {
@@ -122,10 +155,14 @@ export class Input {
   _onPointerDown(e) {
     if (!this.enabled) return;
     if (e.target instanceof HTMLElement) {
-      if (e.target.closest("button, input, label, .panel, .inv-slot, #minimap")) return;
+      // Only block intentional UI controls — empty inventory slots use pointer-events:none
+      const block = e.target.closest(
+        "button:not(:disabled), input, label, .panel, .gear-slot, #minimap, .lb-toggle"
+      );
+      if (block) return;
     }
-    if (this.isTeleportAiming()) {
-      this.onTeleportClick(e.clientX, e.clientY);
+    if (this.isAiming()) {
+      this.onAimClick(e.clientX, e.clientY);
       e.preventDefault();
       return;
     }
@@ -147,7 +184,7 @@ export class Input {
 
   _onPointerMove(e) {
     if (!this.enabled || !this._swiping || e.pointerId !== this._pointerId) return;
-    if (this.isTeleportAiming()) return;
+    if (this.isAiming()) return;
     const dx = e.clientX - this._originX;
     const dy = e.clientY - this._originY;
     const dist = Math.hypot(dx, dy);
@@ -185,8 +222,11 @@ export class Input {
   _placeStick(x, y) {
     if (!this._touchZone) return;
     const size = 128;
-    const left = Math.max(8, Math.min(window.innerWidth - size - 8, x - size / 2));
-    const top = Math.max(8, Math.min(window.innerHeight - size - 8, y - size / 2));
+    // Keep stick clear of inventory / boost / heli on the right and bottom center
+    const maxRight = window.innerWidth - size - 90;
+    const maxBottom = window.innerHeight - size - 120;
+    const left = Math.max(8, Math.min(maxRight, x - size / 2));
+    const top = Math.max(8, Math.min(maxBottom, y - size / 2));
     this._touchZone.style.left = `${left}px`;
     this._touchZone.style.bottom = "auto";
     this._touchZone.style.top = `${top}px`;

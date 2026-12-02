@@ -1,4 +1,11 @@
-import { CONFIG, TEAM, SHOP_ITEMS } from "./config.js";
+import {
+  CONFIG,
+  TEAM,
+  SHOP_ITEMS,
+  GEAR_ITEMS,
+  UPGRADE_ITEMS,
+  LOADOUT_POWER_CHOICES,
+} from "./config.js";
 import { Game } from "./game.js";
 import { Renderer } from "./render.js";
 import { Input, isCoarsePointer } from "./input.js";
@@ -12,6 +19,13 @@ import {
   buyItem,
   equipItem,
   loadOwnedCosmetics,
+  buyGear,
+  buyUpgrade,
+  loadGearStash,
+  loadUpgrades,
+  loadLoadout,
+  saveLoadout,
+  loadoutSlotCount,
 } from "./economy.js";
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game"));
@@ -28,6 +42,7 @@ const hudHint = document.getElementById("hud-hint");
 const edgeWarnEl = document.getElementById("edge-warn");
 const freezeBanner = document.getElementById("freeze-banner");
 const teleportBanner = document.getElementById("teleport-banner");
+const placeBanner = document.getElementById("place-banner");
 const nickInput = /** @type {HTMLInputElement} */ (document.getElementById("nickname"));
 const btnPlay = document.getElementById("btn-play");
 const btnAgain = document.getElementById("btn-again");
@@ -39,6 +54,7 @@ const overSub = document.getElementById("over-sub");
 const overStats = document.getElementById("over-stats");
 const boostFill = document.getElementById("boost-fill");
 const inventoryEl = document.getElementById("inventory");
+const gearBarEl = document.getElementById("gear-bar");
 const statusPills = document.getElementById("status-pills");
 const coinCountEl = document.getElementById("coin-count");
 const shopCoinsEl = document.getElementById("shop-coins");
@@ -50,6 +66,7 @@ const renderer = new Renderer(canvas);
 const fillById = new Map();
 
 let selectedMode = loadMode();
+let shopTab = "cosmetics";
 let raf = 0;
 let last = 0;
 let lbTimer = 0;
@@ -60,13 +77,29 @@ let lbCollapsed = loadLbCollapsed();
 const input = new Input({
   onDir: (dir) => game.setHumanDir(dir),
   onBoost: (on) => game.setHumanBoost(on),
-  onInventory: (slot) => game.activateInventorySlot(slot),
-  onTeleportClick: (cx, cy) => {
+  onInventory: (slot) => {
+    game.activateInventorySlot(slot);
+    syncInventory();
+  },
+  onHeli: () => {
+    game.toggleHelicopter();
+    syncMeters();
+  },
+  onAimClick: (cx, cy) => {
+    if (cx < 0) {
+      game.cancelTeleport();
+      game.cancelPlace();
+      return;
+    }
     const cell = renderer.screenToCell(cx, cy);
-    game.confirmTeleport(cell.x, cell.y);
+    if (game.teleportPicker) game.confirmTeleport(cell.x, cell.y);
+    else if (game.placeMode) {
+      game.confirmPlace(cell.x, cell.y);
+      syncGearBar();
+    }
   },
   isTouchUI: () => isCoarsePointer(),
-  isTeleportAiming: () => !!game.teleportPicker,
+  isAiming: () => !!(game.teleportPicker || game.placeMode),
 });
 
 function loadNick() {
@@ -164,22 +197,78 @@ function showShop() {
 
 function renderShop() {
   if (!shopListEl) return;
-  const owned = loadOwnedCosmetics();
-  const eq = loadEquipped();
-  shopListEl.innerHTML = SHOP_ITEMS.map((item) => {
-    const have = owned.has(item.id);
-    const equipped = eq.head === item.id || eq.trail === item.id;
-    return `<div class="shop-item">
-      <span class="shop-swatch" style="background:${item.preview}"></span>
-      <div class="shop-meta">
-        <strong>${escapeHtml(item.name)}</strong>
-        <span>${item.kind} · ${item.cost ? item.cost + " coins" : "Free"}</span>
-      </div>
-      <button type="button" class="btn btn-ghost shop-action" data-id="${item.id}" data-have="${have ? 1 : 0}">
-        ${equipped ? "Equipped" : have ? "Equip" : "Buy"}
-      </button>
-    </div>`;
-  }).join("");
+  document.querySelectorAll(".shop-tab").forEach((t) => {
+    t.classList.toggle("is-active", t.getAttribute("data-tab") === shopTab);
+  });
+  if (shopTab === "cosmetics") {
+    const owned = loadOwnedCosmetics();
+    const eq = loadEquipped();
+    shopListEl.innerHTML = SHOP_ITEMS.map((item) => {
+      const have = owned.has(item.id);
+      const equipped = eq.head === item.id || eq.trail === item.id;
+      return `<div class="shop-item">
+        <span class="shop-swatch" style="background:${item.preview}"></span>
+        <div class="shop-meta">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span>${item.kind} · ${item.cost ? item.cost + " coins" : "Free"}</span>
+        </div>
+        <button type="button" class="btn btn-ghost shop-action" data-kind="cosmetic" data-id="${item.id}" data-have="${have ? 1 : 0}">
+          ${equipped ? "Equipped" : have ? "Equip" : "Buy"}
+        </button>
+      </div>`;
+    }).join("");
+  } else if (shopTab === "gear") {
+    const stash = loadGearStash();
+    shopListEl.innerHTML = GEAR_ITEMS.map((item) => {
+      return `<div class="shop-item">
+        <span class="shop-swatch" style="background:#3a4656"></span>
+        <div class="shop-meta">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span>${item.cost} coins · owned ${stash[item.id] || 0}</span>
+          <span class="shop-desc">${escapeHtml(item.desc)}</span>
+        </div>
+        <button type="button" class="btn btn-ghost shop-action" data-kind="gear" data-id="${item.id}">Buy</button>
+      </div>`;
+    }).join("");
+  } else if (shopTab === "upgrades") {
+    const ups = loadUpgrades();
+    shopListEl.innerHTML = UPGRADE_ITEMS.map((item) => {
+      const tier = ups[/** @type {keyof typeof ups} */ (item.id)] || 0;
+      const maxed = tier >= item.maxTier;
+      const cost = maxed ? 0 : item.costs[tier];
+      return `<div class="shop-item">
+        <span class="shop-swatch" style="background:#4a3f2a"></span>
+        <div class="shop-meta">
+          <strong>${escapeHtml(item.name)}</strong>
+          <span>Tier ${tier}/${item.maxTier}${maxed ? "" : ` · ${cost} coins`}</span>
+          <span class="shop-desc">${escapeHtml(item.desc)}</span>
+        </div>
+        <button type="button" class="btn btn-ghost shop-action" data-kind="upgrade" data-id="${item.id}" ${maxed ? "disabled" : ""}>
+          ${maxed ? "Max" : "Upgrade"}
+        </button>
+      </div>`;
+    }).join("");
+  } else {
+    const slots = loadoutSlotCount();
+    const loadout = loadLoadout();
+    if (slots <= 0) {
+      shopListEl.innerHTML = `<p class="tagline">Buy Loadout slots under Upgrades to pre-equip power-ups.</p>`;
+      return;
+    }
+    shopListEl.innerHTML =
+      `<p class="tagline">Pick up to ${slots} starter power-up(s).</p>` +
+      LOADOUT_POWER_CHOICES.map((id) => {
+        const def = POWERUP_DEFS[id];
+        const on = loadout.includes(id);
+        return `<div class="shop-item">
+          <span class="shop-swatch" style="background:${def?.color || "#444"}"></span>
+          <div class="shop-meta"><strong>${escapeHtml(def?.label || id)}</strong></div>
+          <button type="button" class="btn btn-ghost shop-action" data-kind="loadout" data-id="${id}" data-on="${on ? 1 : 0}">
+            ${on ? "Selected" : "Select"}
+          </button>
+        </div>`;
+      }).join("");
+  }
 }
 
 function play() {
@@ -219,14 +308,16 @@ function play() {
 
   if (hudHint) {
     hudHint.textContent = isCoarsePointer()
-      ? "Drag to steer · BOOST for speed"
-      : "Arrows / WASD · Space boost · 1–5 powers";
+      ? "Drag to steer · hold BOOST"
+      : "WASD · Space boost · H heli · 1–5 powers";
     hudHint.classList.add("show");
   }
   hintTimer = 4200;
   syncLbCollapsedUI();
   updateLeaderboard(true);
   syncInventory();
+  syncGearBar();
+  input.setHeliVisible(loadUpgrades().helicopter > 0);
 }
 
 function showOver() {
@@ -294,11 +385,31 @@ function syncInventory() {
   inventoryEl.innerHTML = slots.join("");
 }
 
+function syncGearBar() {
+  if (!gearBarEl) return;
+  const stash = loadGearStash();
+  const icons = { sentry: "⬡", turret: "◎", wall: "▬", mine: "✦", scout: "⌁" };
+  gearBarEl.innerHTML = GEAR_ITEMS.filter((g) => (stash[g.id] || 0) > 0)
+    .map(
+      (g) => `<button type="button" class="gear-slot" data-gear="${g.id}" title="${escapeHtml(g.name)}">
+        <span class="gear-icon">${icons[g.id] || "?"}</span>
+        <span class="gear-count">${stash[g.id]}</span>
+      </button>`
+    )
+    .join("");
+}
+
 function syncMeters() {
   if (!game.human) return;
   if (boostFill) boostFill.style.width = `${Math.round(game.human.boostMeter * 100)}%`;
   if (statusPills) {
     const pills = [];
+    if (game.human.flying) {
+      pills.push(`<span class="pill pill-speed">Fly ${Math.ceil(game.human.heliFuel / 10)}</span>`);
+    } else if (game.human.heliCooldown > 0 && loadUpgrades().helicopter > 0) {
+      pills.push('<span class="pill">Heli CD</span>');
+    }
+    if (game.human.landVulnTicks > 0) pills.push('<span class="pill pill-freeze">Landing</span>');
     if (game.human.shieldTicks > 0) pills.push('<span class="pill">Shield</span>');
     if (game.human.invisible) pills.push('<span class="pill pill-invis">Cloak</span>');
     if (game.human.speedTicks > 0) pills.push('<span class="pill pill-speed">Swift</span>');
@@ -347,6 +458,8 @@ function frame(ts) {
     pickups: pickupView(),
     teleportAim: !!game.teleportPicker,
     mode: game.mode,
+    structures: game.structures,
+    detectorRange: game.detectorRange,
   });
 
   if (minimapCtx) {
@@ -371,6 +484,11 @@ function frame(ts) {
   }
 
   teleportBanner?.classList.toggle("hidden", !game.teleportPicker);
+  if (placeBanner) {
+    const placing = !!game.placeMode;
+    placeBanner.classList.toggle("hidden", !placing);
+    if (placing) placeBanner.textContent = `Place ${game.placeMode.kind} · tap map`;
+  }
 
   lbTimer -= dt;
   if (lbTimer <= 0 && game.players.length) {
@@ -417,14 +535,43 @@ inventoryEl?.addEventListener("click", (e) => {
 
 shopListEl?.addEventListener("click", (e) => {
   const btn = e.target instanceof HTMLElement ? e.target.closest(".shop-action") : null;
-  if (!btn) return;
+  if (!btn || btn.hasAttribute("disabled")) return;
   const id = btn.getAttribute("data-id");
-  const have = btn.getAttribute("data-have") === "1";
+  const kind = btn.getAttribute("data-kind");
   if (!id) return;
-  if (have) equipItem(id);
-  else buyItem(id);
+  if (kind === "cosmetic") {
+    const have = btn.getAttribute("data-have") === "1";
+    if (have) equipItem(id);
+    else buyItem(id);
+  } else if (kind === "gear") {
+    buyGear(id);
+  } else if (kind === "upgrade") {
+    buyUpgrade(id);
+  } else if (kind === "loadout") {
+    const slots = loadoutSlotCount();
+    let loadout = loadLoadout();
+    if (loadout.includes(id)) loadout = loadout.filter((x) => x !== id);
+    else if (loadout.length < slots) loadout = [...loadout, id];
+    saveLoadout(loadout);
+  }
   renderShop();
   refreshCoinsUI();
+});
+
+document.querySelectorAll(".shop-tab").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    shopTab = btn.getAttribute("data-tab") || "cosmetics";
+    renderShop();
+  });
+});
+
+gearBarEl?.addEventListener("click", (e) => {
+  const btn = e.target instanceof HTMLElement ? e.target.closest(".gear-slot") : null;
+  if (!btn) return;
+  const kind = btn.getAttribute("data-gear");
+  if (!kind) return;
+  game.beginPlace(kind);
+  syncGearBar();
 });
 
 document.querySelectorAll(".mode-btn").forEach((btn) => {

@@ -39,12 +39,14 @@
         <div id="status-pills" class="status-pills"></div>
       </div>
 
+      <div id="gear-bar" class="gear-bar" aria-label="Deployable gear"></div>
       <div id="inventory" class="inventory" aria-label="Power-up inventory"></div>
 
       <div class="hud-hint" id="hud-hint">Arrows / WASD to steer · Space to boost</div>
       <div id="edge-warn" class="edge-warn hidden">Arena edge</div>
       <div id="freeze-banner" class="freeze-banner hidden">Get ready</div>
       <div id="teleport-banner" class="freeze-banner hidden">Choose teleport</div>
+      <div id="place-banner" class="freeze-banner hidden">Tap to place</div>
     </div>
 
     <div id="touch-zone" class="hidden" aria-hidden="true">
@@ -52,6 +54,7 @@
         <div id="stick-knob"></div>
       </div>
     </div>
+    <button type="button" id="btn-heli" class="heli-btn hidden" aria-label="Helicopter">HELI</button>
     <button type="button" id="btn-boost" class="boost-btn hidden" aria-label="Boost">BOOST</button>
 
     <div id="overlay" class="overlay">
@@ -80,10 +83,16 @@
       </section>
 
       <section id="screen-shop" class="panel panel-shop hidden">
-        <p class="eyebrow">Cosmetics</p>
+        <p class="eyebrow">Local coins only</p>
         <h2>Shop</h2>
         <p class="tagline">Spend coins earned in rounds. No real-money purchases.</p>
         <p class="coin-line">Balance: <strong id="shop-coins">0</strong></p>
+        <div class="shop-tabs" role="tablist">
+          <button type="button" class="shop-tab is-active" data-tab="cosmetics">Looks</button>
+          <button type="button" class="shop-tab" data-tab="gear">Gear</button>
+          <button type="button" class="shop-tab" data-tab="upgrades">Upgrades</button>
+          <button type="button" class="shop-tab" data-tab="loadout">Loadout</button>
+        </div>
         <div id="shop-list" class="shop-list"></div>
         <div class="actions">
           <button type="button" id="btn-shop-back" class="btn btn-ghost">Back</button>

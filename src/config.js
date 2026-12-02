@@ -31,8 +31,9 @@ export const CONFIG = {
   pickupMaxOnMap: 8,
 
   shieldTicks: 66, // ~5s
-  invisMinTicks: 560, // ~1 min
-  invisMaxTicks: 2800, // ~5 min
+  /** Cloak — short enough to read, not a multi-minute fog */
+  invisMinTicks: 70, // ~7.5s
+  invisMaxTicks: 140, // ~15s
   speedBuffTicks: 180,
   speedBuffMul: 1.35,
   magnetRing: 1,
@@ -41,9 +42,32 @@ export const CONFIG = {
   freezeProximity: 3,
   freezeTrailHits: 3,
   paintBombRadius: 3,
+
+  /** Structures / shop gear */
+  neutralTurretCount: 5,
+  turretRange: 6,
+  turretWindupTicks: 10, // telegraph before fire (~1s)
+  sentryRange: 2,
+  sentryMaxZaps: 3,
+  wallLength: 3,
+  mineFreezeTicks: 28, // ~3s
+  scoutRevealTicks: 55, // ~6s
+  scoutNearLand: 8,
+  heliFuelTicks: 90, // ~10s flight
+  heliLandVulnTicks: 10, // ~1s vulnerable after landing
+  heliCooldownTicks: 200, // ~22s
+  heliSpeedMul: 1.45,
+  defenseCapPerRound: 4,
+  rallyBonusRadius: 2,
+  loadoutSlotMax: 3,
+  mineDetectorRanges: [0, 3, 5, 8], // by upgrade tier 0..3
+
   coinKey: "turfloop_coins",
   cosmeticsKey: "turfloop_cosmetics",
   equippedKey: "turfloop_equipped",
+  upgradesKey: "turfloop_upgrades",
+  gearStashKey: "turfloop_gear",
+  loadoutKey: "turfloop_loadout",
   nicknameKey: "turfloop_nickname",
   lbCollapsedKey: "turfloop_lb_collapsed",
   modeKey: "turfloop_mode",
@@ -101,7 +125,7 @@ export function botAggression(tick) {
   return Math.min(1, t / CONFIG.botRampTicks);
 }
 
-/** Cosmetics catalog — local coins only, no payments. */
+/** Cosmetics — local coins only, no payments. */
 export const SHOP_ITEMS = [
   { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48" },
   { id: "head_gold", kind: "head", name: "Gilded", cost: 40, preview: "#c9a227" },
@@ -110,3 +134,53 @@ export const SHOP_ITEMS = [
   { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 70, preview: "#7dffb2" },
   { id: "trail_ember", kind: "trail", name: "Ember", cost: 70, preview: "#ff9a6b" },
 ];
+
+/**
+ * Consumable gear packs (add to stash, deploy in-round).
+ * Costs kept modest so grinding isn't pay-to-win vs skill.
+ */
+export const GEAR_ITEMS = [
+  { id: "sentry", kind: "gear", name: "Sentry", cost: 22, desc: "On your land. Zaps 1 head in 2 cells. Breaks after 3." },
+  { id: "turret", kind: "gear", name: "Turret kit", cost: 40, desc: "Place on land — permanent, deadly, capturable by loops." },
+  { id: "wall", kind: "gear", name: "Wall segment", cost: 14, desc: "Short border barrier enemies must go around." },
+  { id: "mine", kind: "gear", name: "Mine", cost: 18, desc: "Invisible to others. Freezes first touch ~3s." },
+  { id: "scout", kind: "gear", name: "Scout drone", cost: 26, desc: "Briefly reveals cloaked foes near your land." },
+];
+
+/** Permanent / tiered upgrades. */
+export const UPGRADE_ITEMS = [
+  {
+    id: "mine_detector",
+    kind: "upgrade",
+    name: "Mine Detector",
+    maxTier: 3,
+    costs: [35, 55, 80],
+    desc: "Faintly shows enemy mines when close. Each tier: more range.",
+  },
+  {
+    id: "helicopter",
+    kind: "upgrade",
+    name: "Helicopter",
+    maxTier: 1,
+    costs: [160],
+    desc: "Press H to fly: no trail, no claim, limited fuel. Drop anywhere.",
+  },
+  {
+    id: "rally_flag",
+    kind: "upgrade",
+    name: "Rally Flag",
+    maxTier: 1,
+    costs: [70],
+    desc: "Respawn / start with a bigger territory patch.",
+  },
+  {
+    id: "loadout_slots",
+    kind: "upgrade",
+    name: "Loadout slots",
+    maxTier: 3,
+    costs: [40, 65, 95],
+    desc: "Start rounds already holding power-ups (1–3 slots).",
+  },
+];
+
+export const LOADOUT_POWER_CHOICES = ["shield", "speed", "magnet", "freeze", "paint"];

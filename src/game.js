@@ -10,6 +10,24 @@ import {
   rollPowerUpType,
   invisDurationTicks,
 } from "./powerups.js";
+import {
+  resetStructureIds,
+  spawnNeutralTurrets,
+  makeSentry,
+  makeTurret,
+  makeWall,
+  makeMine,
+  wallBlocks,
+  captureTurretsInTerritory,
+  countDefenses,
+} from "./structures.js";
+import {
+  applyLoadoutToInventory,
+  loadUpgrades,
+  startRadiusBonus,
+  mineDetectorRange,
+  consumeGear,
+} from "./economy.js";
 
 /**
  * Core simulation. Pure-ish / networking-ready.
@@ -49,6 +67,13 @@ export class Game {
     /** @type {Player|null} */
     this.teleportPicker = null;
     this.coinsEarned = 0;
+    /** @type {import('./structures.js').Structure[]} */
+    this.structures = [];
+    /** @type {{player: Player, kind: string}|null} */
+    this.placeMode = null;
+    /** Human upgrades snapshot for the round */
+    this.upgrades = loadUpgrades();
+    this.detectorRange = 0;
   }
 
   /**
@@ -57,10 +82,13 @@ export class Game {
    */
   start(nickname, opts = {}) {
     resetEntityIds();
+    resetStructureIds();
     this.grid.clear();
     this.players.length = 0;
     this.pickups.length = 0;
+    this.structures.length = 0;
     this.teleportPicker = null;
+    this.placeMode = null;
     this.tick = 0;
     this.accum = 0;
     this.running = true;
@@ -76,6 +104,8 @@ export class Game {
     this.freezeTicks = opts.freezeTicks != null ? opts.freezeTicks : CONFIG.roundFreezeTicks;
     this.humanEdgeForgiveLeft = CONFIG.humanEdgeForgive;
     this.mode = opts.mode === "team" ? "team" : "individual";
+    this.upgrades = opts.upgrades || loadUpgrades();
+    this.detectorRange = mineDetectorRange(this.upgrades.mine_detector);
     this.effects.clear();
     this.effects.refreshMotionPref();
 
@@ -86,9 +116,10 @@ export class Game {
 
     const used = [];
     const humanTeam = this.mode === "team" ? "red" : null;
+    const rally = startRadiusBonus(this.upgrades);
 
     {
-      const radius = CONFIG.startTerritory + CONFIG.humanStartBonus;
+      const radius = CONFIG.startTerritory + CONFIG.humanStartBonus + rally;
       const spawn =
         this.mode === "team"
           ? this._spawnTeam("red", used, radius)
@@ -104,6 +135,11 @@ export class Game {
       p.graceTicks = CONFIG.spawnGraceTicks + CONFIG.humanGraceBonus;
       this.grid.paintBlock(spawn.x, spawn.y, radius, p.territoryId);
       p.cellsOwned = this.grid.countOwner(p.territoryId);
+      if (Array.isArray(opts.startLoadout)) {
+        for (const t of opts.startLoadout) p.addPowerUp(/** @type {any} */ (t));
+      } else if (!opts.skipLoadout) {
+        applyLoadoutToInventory(p);
+      }
       this.players.push(p);
       this.human = p;
     }
@@ -135,6 +171,10 @@ export class Game {
       this.grid.paintBlock(spawn.x, spawn.y, CONFIG.startTerritory, p.territoryId);
       p.cellsOwned = this.grid.countOwner(p.territoryId);
       this.players.push(p);
+    }
+
+    if (!opts.skipStructures) {
+      this.structures = spawnNeutralTurrets(this.grid, this.rng, CONFIG.neutralTurretCount);
     }
   }
 
@@ -205,6 +245,124 @@ export class Game {
 
   setHumanBoost(on) {
     if (this.human) this.human.wantBoost = !!on;
+  }
+
+  /** Begin placing a gear item (consumes stash on successful place). */
+  beginPlace(kind, player = this.human) {
+    if (!player || !player.alive || this.over || player.flying) return false;
+    if (!["sentry", "turret", "wall", "mine", "scout"].includes(kind)) return false;
+    if (kind === "scout") {
+      if (player.isHuman && !consumeGear("scout")) return false;
+      this._activateScout(player);
+      return true;
+    }
+    this.placeMode = { player, kind };
+    this.teleportPicker = null;
+    return true;
+  }
+
+  cancelPlace() {
+    this.placeMode = null;
+  }
+
+  /**
+   * Confirm placement at grid cell. Human spends stash; bots place free under cap.
+   * @param {number} gx
+   * @param {number} gy
+   */
+  confirmPlace(gx, gy) {
+    const mode = this.placeMode;
+    if (!mode) return false;
+    const p = mode.player;
+    if (!p?.alive) {
+      this.placeMode = null;
+      return false;
+    }
+    gx = gx | 0;
+    gy = gy | 0;
+    if (!this.grid.inBounds(gx, gy)) return false;
+    if (countDefenses(this.structures, p.territoryId) >= CONFIG.defenseCapPerRound) {
+      this.placeMode = null;
+      return false;
+    }
+    const kind = mode.kind;
+    if (kind === "sentry" || kind === "turret" || kind === "wall") {
+      if (!this.ownsCell(p, gx, gy)) return false;
+    }
+    if (p.isHuman && !consumeGear(kind)) {
+      this.placeMode = null;
+      return false;
+    }
+    let s = null;
+    if (kind === "sentry") s = makeSentry(gx, gy, p.territoryId, p.team);
+    else if (kind === "turret") s = makeTurret(gx, gy, p.territoryId, p.team);
+    else if (kind === "wall") {
+      const horiz = Math.abs(p.dir.x) >= Math.abs(p.dir.y);
+      s = makeWall(gx, gy, p.territoryId, p.team, horiz);
+      s.cells = s.cells.filter((c) => this.grid.inBounds(c.x, c.y));
+    } else if (kind === "mine") s = makeMine(gx, gy, p.territoryId, p.team);
+    if (!s) return false;
+    this.structures.push(s);
+    this.effects.powerActivate?.(gx, gy, p.skin.trail);
+    this.placeMode = null;
+    return true;
+  }
+
+  toggleHelicopter(player = this.human) {
+    if (!player || !player.alive || this.over) return false;
+    if (player.isHuman && !(this.upgrades.helicopter > 0)) return false;
+    if (player.flying) {
+      this._landHelicopter(player);
+      return true;
+    }
+    if (player.heliCooldown > 0 || player.frozen) return false;
+    player.clearTrail();
+    player.flying = true;
+    player.outside = false;
+    player.heliFuel = CONFIG.heliFuelTicks;
+    player.wantBoost = false;
+    this.effects.teleportBurst?.(player.x, player.y, "#ffe066");
+    return true;
+  }
+
+  _landHelicopter(p) {
+    if (!p.flying) return;
+    p.flying = false;
+    p.heliFuel = 0;
+    p.heliCooldown = CONFIG.heliCooldownTicks;
+    p.landVulnTicks = CONFIG.heliLandVulnTicks;
+    p.outside = !this.ownsCell(p, p.x, p.y);
+    // Dropping into enemy land: start a fresh trail if outside
+    if (p.outside) {
+      p.pushTrailStep(p.x, p.y, p.dir, false, (x, y) => this.grid.inBounds(x, y));
+    }
+    this.effects.teleportBurst?.(p.x, p.y, p.skin.trail);
+  }
+
+  _activateScout(p) {
+    const near = CONFIG.scoutNearLand;
+    for (const o of this.players) {
+      if (!o.alive || o === p) continue;
+      if (!o.invisible) continue;
+      if (this.mode === "team" && o.team && o.team === p.team) continue;
+      // Near caster's land: sample around opponent
+      let close = false;
+      for (let dy = -near; dy <= near && !close; dy++) {
+        for (let dx = -near; dx <= near; dx++) {
+          const x = o.x + dx;
+          const y = o.y + dy;
+          if (!this.grid.inBounds(x, y)) continue;
+          if (this.ownsCell(p, x, y)) {
+            close = true;
+            break;
+          }
+        }
+      }
+      if (close || Math.hypot(o.x - p.x, o.y - p.y) <= near) {
+        o.revealedTicks = Math.max(o.revealedTicks, CONFIG.scoutRevealTicks);
+      }
+    }
+    this.effects.powerActivate?.(p.x, p.y, "#9ad7ff");
   }
 
   /** @param {number} slot 0..4 */
@@ -303,8 +461,8 @@ export class Game {
     if (!this.running) return;
     this.effects.update(dtMs / 1000);
     if (this.over) return;
-    // While aiming teleport, freeze simulation for fairness
-    if (this.teleportPicker) return;
+    // While aiming teleport / placing gear, freeze simulation for fairness
+    if (this.teleportPicker || this.placeMode) return;
 
     this.accum += dtMs;
     const step = CONFIG.tickMs;
@@ -333,6 +491,8 @@ export class Game {
 
     this._spawnPickups();
     this._tickBoostAndStatus();
+    this._tickHelicopter();
+    this._tickStructures();
     this._botIntents();
     this._applyTurns();
     this._resolveMoves();
@@ -370,11 +530,11 @@ export class Game {
       }
 
       const onOwn = this.ownsCell(p, p.x, p.y);
-      p.boosting = !!(p.wantBoost && p.boostMeter > 0.02 && !p.frozen);
+      p.boosting = !!(p.wantBoost && p.boostMeter > 0.02 && !p.frozen && !p.flying);
       if (p.boosting) {
         p.boostMeter = Math.max(0, p.boostMeter - CONFIG.boostDrain);
         if (p.boostMeter <= 0) p.boosting = false;
-      } else if (onOwn && !p.outside) {
+      } else if (onOwn && !p.outside && !p.flying) {
         p.boostMeter = Math.min(1, p.boostMeter + CONFIG.boostRefill);
       }
 
@@ -382,22 +542,134 @@ export class Game {
     }
   }
 
+  _tickHelicopter() {
+    for (const p of this.players) {
+      if (!p.alive || !p.flying) continue;
+      p.heliFuel--;
+      if (p.heliFuel <= 0) this._landHelicopter(p);
+    }
+  }
+
+  _tickStructures() {
+    // Sentries
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      const s = this.structures[i];
+      if (s.kind !== "sentry") continue;
+      let hit = null;
+      for (const o of this.players) {
+        if (!o.alive || o.flying) continue;
+        if (o.territoryId === s.ownerId) continue;
+        if (this.mode === "team" && o.team && o.team === s.team) continue;
+        if (o.graceTicks > 0 || o.shielded) continue;
+        if (Math.hypot(o.x - s.x, o.y - s.y) <= CONFIG.sentryRange) {
+          hit = o;
+          break;
+        }
+      }
+      if (hit) {
+        this.kill(hit, null, "sentry");
+        s.zaps = (s.zaps || 0) + 1;
+        this.effects.knockout(hit.x, hit.y, "#ff8fab");
+        if (s.zaps >= CONFIG.sentryMaxZaps) this.structures.splice(i, 1);
+      }
+    }
+
+    // Turrets — wind-up then fire at one head/trail in range
+    for (const s of this.structures) {
+      if (s.kind !== "turret" || s.ownerId == null) continue;
+      let target = null;
+      let tKey = null;
+      for (const o of this.players) {
+        if (!o.alive || o.flying) continue;
+        if (o.territoryId === s.ownerId) continue;
+        if (this.mode === "team" && o.team && o.team === s.team) continue;
+        if (o.graceTicks > 0 || o.shielded) continue;
+        if (o.landVulnTicks <= 0 && o.flying) continue;
+        const dh = Math.hypot(o.x - s.x, o.y - s.y);
+        if (dh <= CONFIG.turretRange) {
+          target = o;
+          tKey = o.y * CONFIG.cols + o.x;
+          break;
+        }
+        for (const c of o.trail) {
+          if (Math.hypot(c.x - s.x, c.y - s.y) <= CONFIG.turretRange) {
+            target = o;
+            tKey = c.y * CONFIG.cols + c.x;
+            break;
+          }
+        }
+        if (target) break;
+      }
+      if (!target) {
+        s.windup = 0;
+        s.targetKey = null;
+        continue;
+      }
+      if (s.targetKey !== tKey) {
+        s.targetKey = tKey;
+        s.windup = 1;
+      } else {
+        s.windup = (s.windup || 0) + 1;
+      }
+      if ((s.windup || 0) >= CONFIG.turretWindupTicks) {
+        this.kill(target, null, "turret");
+        this.effects.knockout(target.x, target.y, "#e8897c");
+        s.windup = 0;
+        s.targetKey = null;
+      }
+    }
+
+    // Mines
+    for (let i = this.structures.length - 1; i >= 0; i--) {
+      const s = this.structures[i];
+      if (s.kind !== "mine" || s.spent) continue;
+      for (const o of this.players) {
+        if (!o.alive || o.flying) continue;
+        if (o.x !== s.x || o.y !== s.y) continue;
+        if (o.territoryId === s.ownerId) continue;
+        if (this.mode === "team" && o.team && o.team === s.team) continue;
+        o.frozenTicks = Math.max(o.frozenTicks, CONFIG.mineFreezeTicks);
+        o.slowTicks = 0;
+        s.spent = true;
+        this.effects.powerActivate?.(s.x, s.y, "#9ad7ff");
+        this.structures.splice(i, 1);
+        break;
+      }
+    }
+  }
+
   _botIntents() {
     for (const p of this.players) {
       if (!p.alive || !p.isBot) continue;
-      // visible players for bot (hide invisible enemies)
       const visible = this.players.filter((o) => {
         if (o === p || !o.alive) return true;
-        if (o.invisible) return false;
+        if (o.effectivelyInvisible) return false;
         return true;
       });
       const d = chooseBotDir(p, this.grid, visible, this.tick, this);
       p.setDirection(d);
-      // occasional boost / power use
       if (p.outside && p.boostMeter > 0.4 && this.rng() < 0.08) p.wantBoost = true;
       else if (!p.outside) p.wantBoost = false;
       if (p.inventory.length && this.rng() < 0.01) {
         this.activateInventorySlot(0, p);
+      }
+      // Occasional free defense placement under cap
+      if (
+        !p.outside &&
+        this.tick > 80 &&
+        this.rng() < 0.004 &&
+        countDefenses(this.structures, p.territoryId) < Math.min(2, CONFIG.defenseCapPerRound)
+      ) {
+        const kind = this.rng() < 0.5 ? "sentry" : "mine";
+        const ox = p.x + ((this.rng() * 5) | 0) - 2;
+        const oy = p.y + ((this.rng() * 5) | 0) - 2;
+        if (this.grid.inBounds(ox, oy)) {
+          if (kind === "sentry" && this.ownsCell(p, ox, oy)) {
+            this.structures.push(makeSentry(ox, oy, p.territoryId, p.team));
+          } else if (kind === "mine") {
+            this.structures.push(makeMine(ox, oy, p.territoryId, p.team));
+          }
+        }
       }
     }
   }
@@ -454,17 +726,30 @@ export class Game {
         continue;
       }
 
-      if (p.isBot && p.graceTicks > 0 && !p.outside && !this.ownsCell(p, nx, ny)) {
+      if (p.isBot && p.graceTicks > 0 && !p.outside && !p.flying && !this.ownsCell(p, nx, ny)) {
         continue;
       }
 
-      if (p.hasTrailAt(nx, ny)) {
+      if (
+        !p.flying &&
+        wallBlocks(this.structures, nx, ny, p.territoryId, p.team)
+      ) {
+        const safe = faceSafe(p, this.grid);
+        p.dir = safe;
+        p.nextDir = safe;
+        continue;
+      }
+
+      // Self-collision uses centerline only — boost side-width is for enemies to cut
+      if (!p.flying && p.hasCoreTrailAt(nx, ny)) {
         this.kill(p, null, "self-trail");
         continue;
       }
 
       for (const o of this.players) {
         if (!o.alive || o === p) continue;
+        if (o.flying) continue; // can't cut a flyer
+        if (p.flying) continue; // flyer doesn't cut
         if (o.graceTicks > 0 || p.graceTicks > 0) continue;
         if (o.shielded) continue;
         if (!o.hasTrailAt(nx, ny)) continue;
@@ -530,7 +815,9 @@ export class Game {
       const onOwn = this.ownsCell(p, nx, ny);
       const wide = p.boosting;
 
-      if (!p.outside) {
+      if (p.flying) {
+        // Fly: no trail, no claim — just relocate (can enter enemy land)
+      } else if (!p.outside) {
         if (!onOwn) {
           p.outside = true;
           p.pushTrailStep(nx, ny, p.dir, wide, (x, y) => this.grid.inBounds(x, y));
@@ -565,9 +852,10 @@ export class Game {
       );
       for (const c of ringCells) this._claimCells.push(c);
     }
+    captureTurretsInTerritory(this.structures, this.grid, p.territoryId, p.team);
     p.clearTrail();
     p.justClaimed = gained + extra;
-    const fx = this._claimCells.slice(0, Math.min(420, this._claimCells.length));
+    const fx = this._claimCells.slice(0, Math.min(280, this._claimCells.length));
     this.effects.fillSweep(fx, p.skin.fill);
     if (p.justClaimed > 0) {
       this.effects.scorePop(p.x, p.y, `+${pct(p.justClaimed, this.totalCells)}%`, p.skin.trail);
@@ -662,7 +950,8 @@ export class Game {
 
   respawn(p) {
     const others = this.players.filter((o) => o !== p && o.alive).map((o) => ({ x: o.x, y: o.y }));
-    const radius = CONFIG.startTerritory + (p.isHuman ? CONFIG.humanStartBonus : 0);
+    const rally = p.isHuman ? startRadiusBonus(this.upgrades) : 0;
+    const radius = CONFIG.startTerritory + (p.isHuman ? CONFIG.humanStartBonus : 0) + rally;
     const spawn =
       this.mode === "team" && p.team
         ? this._spawnTeam(p.team, others, radius)
@@ -754,6 +1043,10 @@ function reasonLabel(reason, killer) {
       return "Head-on collision";
     case "edge":
       return "Hit the arena edge";
+    case "turret":
+      return "Turret fire";
+    case "sentry":
+      return "Sentry zap";
     default:
       return "Knocked out";
   }
@@ -775,7 +1068,7 @@ function faceSafe(p, grid) {
     const x = p.x + d.x;
     const y = p.y + d.y;
     if (!grid.inBounds(x, y)) continue;
-    if (p.hasTrailAt(x, y)) continue;
+    if (p.hasCoreTrailAt(x, y)) continue;
     return d;
   }
   return preferred;

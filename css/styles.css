@@ -417,9 +417,12 @@ body {
 }
 
 @media (pointer: coarse) {
-  /* Sit above inventory (inventory bottom ~168) so hint doesn't cover slots */
+  /* Sit above gear + inventory so hint doesn't cover slots */
   .hud-hint {
-    bottom: calc(230px + var(--safe-bottom));
+    bottom: calc(288px + var(--safe-bottom));
+    max-width: min(280px, calc(100% - 32px));
+    font-size: 0.8rem;
+    padding: 8px 12px;
   }
 }
 
@@ -447,10 +450,10 @@ body {
 
 #touch-zone {
   position: absolute;
-  left: calc(18px + var(--safe-left));
-  bottom: calc(18px + var(--safe-bottom));
-  width: 128px;
-  height: 128px;
+  left: calc(12px + var(--safe-left));
+  bottom: calc(12px + var(--safe-bottom));
+  width: 112px;
+  height: 112px;
   z-index: 15;
   pointer-events: none;
   opacity: 0.92;
@@ -507,7 +510,7 @@ body {
 .edge-warn {
   position: absolute;
   left: 50%;
-  top: calc(64px + var(--safe-top));
+  top: calc(118px + var(--safe-top));
   transform: translateX(-50%);
   padding: 8px 16px;
   border-radius: 999px;
@@ -521,6 +524,7 @@ body {
   text-transform: uppercase;
   pointer-events: none;
   animation: edge-pulse 900ms ease-in-out infinite;
+  z-index: 14;
 }
 
 .edge-warn.is-urgent {
@@ -644,6 +648,7 @@ body {
 .inv-slot.is-empty {
   opacity: 0.72;
   cursor: default;
+  pointer-events: none;
 }
 
 .inv-key {
@@ -682,6 +687,97 @@ body {
 .boost-btn.is-active {
   background: rgba(180, 110, 20, 0.95);
   transform: scale(0.96);
+}
+
+.heli-btn {
+  position: absolute;
+  right: calc(18px + var(--safe-right));
+  bottom: calc(108px + var(--safe-bottom));
+  z-index: 16;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: 2px solid rgba(154, 215, 255, 0.7);
+  background: rgba(40, 70, 96, 0.9);
+  color: #cfe9ff;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 0.65rem;
+  letter-spacing: 0.04em;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.28);
+}
+
+.gear-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(118px + var(--safe-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  z-index: 12;
+  pointer-events: auto;
+}
+
+.gear-slot {
+  min-width: 42px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(90, 108, 130, 0.95);
+  background: rgba(14, 20, 28, 0.92);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+
+.gear-count {
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+}
+
+.shop-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.shop-tab {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: #1a222d;
+  color: var(--ink-muted);
+  border-radius: 10px;
+  padding: 8px 6px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.shop-tab.is-active {
+  color: var(--ink);
+  border-color: rgba(110, 212, 154, 0.65);
+  background: #22302a;
+}
+
+.shop-desc {
+  display: block;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.panel-shop {
+  max-height: min(86vh, 720px);
+  overflow: auto;
 }
 
 .mode-row {
@@ -759,7 +855,34 @@ body {
 
 @media (pointer: coarse) {
   .inventory {
-    bottom: calc(168px + var(--safe-bottom));
+    bottom: calc(196px + var(--safe-bottom));
+    gap: 4px;
+    max-width: calc(100vw - 168px);
+  }
+
+  .gear-bar {
+    bottom: calc(248px + var(--safe-bottom));
+  }
+
+  .boost-btn {
+    right: calc(12px + var(--safe-right));
+    bottom: calc(18px + var(--safe-bottom));
+    width: 68px;
+    height: 68px;
+  }
+
+  .heli-btn {
+    right: calc(12px + var(--safe-right));
+    bottom: calc(96px + var(--safe-bottom));
+  }
+
+  .edge-warn {
+    top: auto;
+    bottom: calc(300px + var(--safe-bottom));
+    left: 50%;
+    font-size: 0.72rem;
+    padding: 6px 12px;
+    max-width: min(200px, 56vw);
   }
 }
 

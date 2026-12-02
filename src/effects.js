@@ -57,23 +57,27 @@ export class Effects {
    * @param {string} color
    */
   knockout(x, y, color) {
-    this._burst(x, y, color, 14, 40, 140, 0.4);
+    this._burst(x, y, color, 8, 40, 140, 0.35);
   }
 
   pickupBurst(x, y, color) {
-    this._burst(x, y, color, 10, 20, 90, 0.35);
+    this._burst(x, y, color, 6, 20, 90, 0.3);
   }
 
   powerActivate(x, y, color) {
-    this._burst(x, y, color, 16, 30, 110, 0.45);
+    this._burst(x, y, color, 8, 30, 110, 0.35);
   }
 
   teleportBurst(x, y, color) {
-    this._burst(x, y, color, 22, 50, 160, 0.5);
+    this._burst(x, y, color, 10, 50, 160, 0.4);
   }
 
   _burst(x, y, color, count, sMin, sMax, life) {
     if (this.reduced) return;
+    // Cap live bursts so mid-game stays near 60fps
+    let live = 0;
+    for (let i = 0; i < this.bursts.length; i++) if (this.bursts[i].active) live++;
+    if (live > 36) count = Math.min(count, 3);
     for (let n = 0; n < count; n++) {
       const p = this.bursts[this._burstI++ % this.bursts.length];
       const a = Math.random() * Math.PI * 2;
@@ -98,10 +102,11 @@ export class Effects {
     if (this.reduced || !cells.length) return;
     const f = this.fills[this._fillI++ % this.fills.length];
     f.active = true;
-    f.cells = cells;
+    // Cap cells painted per sweep for GPU/CPU budget
+    f.cells = cells.length > 180 ? cells.slice(0, 180) : cells;
     f.color = color;
     f.t = 0;
-    f.duration = Math.min(0.85, 0.32 + cells.length * 0.0014);
+    f.duration = Math.min(0.7, 0.28 + f.cells.length * 0.0012);
   }
 
   /**

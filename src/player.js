@@ -32,14 +32,16 @@ export class Player {
     this.alive = true;
     this.outside = false;
 
-    /** Collision trail (may be wide while boosting) */
+    /** Collision trail for enemies (may be wide while boosting) */
     /** @type {Array<{x:number,y:number}>} */
     this.trail = [];
     /** @type {Set<number>} */
     this.trailSet = new Set();
-    /** Claim polyline (always 1-wide centerline) */
+    /** Claim + self-collision polyline (always 1-wide centerline) */
     /** @type {Array<{x:number,y:number}>} */
     this.trailCore = [];
+    /** @type {Set<number>} */
+    this.trailCoreSet = new Set();
 
     this.kills = 0;
     this.bestPct = 0;
@@ -66,6 +68,14 @@ export class Player {
     this.trailHits = new Map();
 
     this.wantBoost = false;
+
+    /** Helicopter / mobility */
+    this.flying = false;
+    this.heliFuel = 0;
+    this.heliCooldown = 0;
+    this.landVulnTicks = 0;
+    /** Scout-forced reveal (others can see you despite invis) */
+    this.revealedTicks = 0;
   }
 
   /** Territory paint id — team share or personal. */
@@ -113,6 +123,10 @@ export class Player {
     this.frozenTicks = 0;
     this.trailHits.clear();
     this.wantBoost = false;
+    this.flying = false;
+    this.heliFuel = 0;
+    this.landVulnTicks = 0;
+    this.revealedTicks = 0;
     // keep inventory + boost meter across bot respawns lightly
     this.boostMeter = Math.max(this.boostMeter, 0.35);
   }
@@ -128,8 +142,14 @@ export class Player {
     return y * CONFIG.cols + x;
   }
 
+  /** Full trail incl. boost width — enemies can cut this. */
   hasTrailAt(x, y) {
     return this.trailSet.has(this.trailKey(x, y));
+  }
+
+  /** Centerline only — used for self-collision so wide boost sides don't suicide you. */
+  hasCoreTrailAt(x, y) {
+    return this.trailCoreSet.has(this.trailKey(x, y));
   }
 
   pushTrailCell(x, y) {
@@ -148,7 +168,9 @@ export class Player {
    * @param {(x:number,y:number)=>boolean} inBounds
    */
   pushTrailStep(x, y, dir, wide, inBounds) {
+    const ck = this.trailKey(x, y);
     this.trailCore.push({ x, y });
+    this.trailCoreSet.add(ck);
     this.pushTrailCell(x, y);
     if (wide) {
       const px = -dir.y;
@@ -162,6 +184,7 @@ export class Player {
     this.trail.length = 0;
     this.trailSet.clear();
     this.trailCore.length = 0;
+    this.trailCoreSet.clear();
     this.trailHits.clear();
     this.outside = false;
   }
@@ -179,11 +202,20 @@ export class Player {
     if (this.speedTicks > 0) this.speedTicks--;
     if (this.slowTicks > 0) this.slowTicks--;
     if (this.frozenTicks > 0) this.frozenTicks--;
+    if (this.landVulnTicks > 0) this.landVulnTicks--;
+    if (this.revealedTicks > 0) this.revealedTicks--;
+    if (this.heliCooldown > 0) this.heliCooldown--;
+  }
+
+  /** Effective invis for others — scout reveal overrides. */
+  get effectivelyInvisible() {
+    return this.invisTicks > 0 && this.revealedTicks <= 0;
   }
 
   speedMul() {
     if (this.frozen) return 0;
     let m = CONFIG.baseSpeed;
+    if (this.flying) return CONFIG.heliSpeedMul;
     if (this.boosting && this.boostMeter > 0) m = CONFIG.boostSpeed;
     if (this.speedTicks > 0) m *= CONFIG.speedBuffMul;
     if (this.slowTicks > 0) m *= 0.45;
