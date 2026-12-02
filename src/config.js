@@ -1,4 +1,4 @@
-/** @typedef {{ id: number, name: string, fill: string, trail: string, head: string, isHuman?: boolean, persona?: string }} PlayerSkin */
+/** @typedef {{ id: number, name: string, fill: string, trail: string, head: string, lip?: string, isHuman?: boolean, persona?: string }} PlayerSkin */
 
 export const CONFIG = {
   cols: 72,
@@ -28,22 +28,26 @@ export const CONFIG = {
 /** Distinct flat player colors — readable on the slate arena. */
 /** @type {PlayerSkin[]} */
 export const SKINS = [
-  { id: 1, name: "You", fill: "#2f9e5f", trail: "#57c786", head: "#1d6b3f", isHuman: true },
-  { id: 2, name: "Brick", fill: "#c44b3c", trail: "#e07a6c", head: "#8f2f24", persona: "hunter" },
-  { id: 3, name: "Navy", fill: "#3b6ea8", trail: "#6d97c7", head: "#274d78", persona: "claimer" },
-  { id: 4, name: "Amber", fill: "#d0891f", trail: "#e5b25a", head: "#9a6412", persona: "aggressor" },
-  { id: 5, name: "Teal", fill: "#2a8f8a", trail: "#57b8b2", head: "#1b635f", persona: "defender" },
-  { id: 6, name: "Plum", fill: "#8a4f7d", trail: "#b47aa8", head: "#623656", persona: "opportunist" },
+  { id: 1, name: "You", fill: "#349e63", trail: "#6ed49a", head: "#1f7a48", lip: "#246b42", isHuman: true },
+  { id: 2, name: "Brick", fill: "#c75245", trail: "#e8897c", head: "#8f3229", lip: "#9a3a30", persona: "hunter" },
+  { id: 3, name: "Navy", fill: "#3f73ad", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a", persona: "claimer" },
+  { id: 4, name: "Amber", fill: "#d4922a", trail: "#e8b96a", head: "#9d6614", lip: "#a86e18", persona: "aggressor" },
+  { id: 5, name: "Teal", fill: "#2f9791", trail: "#5fc4bd", head: "#1e6b66", lip: "#22736e", persona: "defender" },
+  { id: 6, name: "Plum", fill: "#915684", trail: "#bd87b0", head: "#683a5e", lip: "#724466", persona: "opportunist" },
 ];
 
 export const ARENA = {
-  empty: "#b7c0cb",
-  emptyAlt: "#aeb8c4",
-  border: "#5c6b7d",
-  borderInner: "#dfe5ec",
-  outside: "#1e2630",
-  gridLine: "rgba(40, 50, 62, 0.12)",
+  empty: "#c9d2db",
+  emptyAlt: "#c0cad5",
+  emptyDeep: "#b6c1cd",
+  border: "#445567",
+  borderInner: "#eaf0f6",
+  outside: "#141a22",
+  outsideHi: "#222a35",
+  gridLine: "rgba(40, 52, 64, 0.11)",
   edgeWarn: "rgba(224, 169, 59, 0.55)",
+  wall: "#10151c",
+  wallLip: "#2c3644",
 };
 
 export const DIRS = {

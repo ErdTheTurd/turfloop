@@ -21,6 +21,8 @@ export class Renderer {
     this.terrainCtx = null;
     this.terrainDirty = true;
     this._ownerCache = null;
+    /** @type {Map<number, string>} */
+    this._lipById = new Map();
   }
 
   resize() {
@@ -34,9 +36,10 @@ export class Renderer {
     this.canvas.style.height = `${this.viewH}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Fit a comfortable neighborhood; keep cells crisp-ish
-    const fit = Math.min(this.viewW, this.viewH) / 28;
-    this.cell = Math.max(10, Math.min(22, fit));
+    // Always cover the viewport with arena cells — no empty letterbox bands.
+    const cover = Math.max(this.viewW / CONFIG.cols, this.viewH / CONFIG.rows);
+    const comfort = Math.min(this.viewW, this.viewH) / 26;
+    this.cell = Math.max(cover, Math.min(34, Math.max(11, comfort)));
     this.ensureTerrain();
     this.terrainDirty = true;
   }
@@ -44,13 +47,7 @@ export class Renderer {
   ensureTerrain() {
     const w = Math.ceil(CONFIG.cols * this.cell);
     const h = Math.ceil(CONFIG.rows * this.cell);
-    if (
-      this.terrain &&
-      this.terrain.width === w &&
-      this.terrain.height === h
-    ) {
-      return;
-    }
+    if (this.terrain && this.terrain.width === w && this.terrain.height === h) return;
     if (typeof OffscreenCanvas !== "undefined") {
       this.terrain = new OffscreenCanvas(w, h);
     } else {
@@ -64,6 +61,18 @@ export class Renderer {
   }
 
   /**
+   * @param {Map<number, string>} fillById
+   * @param {import('./player.js').Player[]} [players]
+   */
+  setPalette(fillById, players = []) {
+    this._lipById.clear();
+    for (const [id, fill] of fillById) {
+      const skin = players.find((p) => p.id === id)?.skin;
+      this._lipById.set(id, skin?.lip || darken(fill, 0.22));
+    }
+  }
+
+  /**
    * @param {import('./grid.js').Grid} grid
    * @param {Map<number, string>} colorById
    */
@@ -73,10 +82,13 @@ export class Renderer {
     const cell = this.cell;
     if (!ctx) return;
 
-    ctx.fillStyle = ARENA.empty;
-    ctx.fillRect(0, 0, CONFIG.cols * cell, CONFIG.rows * cell);
+    const aw = CONFIG.cols * cell;
+    const ah = CONFIG.rows * cell;
 
-    // checker subtlety without per-cell style thrash
+    // Soft felt field — low-contrast weave instead of a harsh checker
+    ctx.fillStyle = ARENA.empty;
+    ctx.fillRect(0, 0, aw, ah);
+
     ctx.fillStyle = ARENA.emptyAlt;
     for (let y = 0; y < CONFIG.rows; y++) {
       for (let x = 0; x < CONFIG.cols; x++) {
@@ -85,29 +97,33 @@ export class Renderer {
       }
     }
 
-    // owned cells
+    // Gentle center lift
+    const grad = ctx.createRadialGradient(aw * 0.5, ah * 0.45, cell * 4, aw * 0.5, ah * 0.5, aw * 0.72);
+    grad.addColorStop(0, "rgba(255,255,255,0.05)");
+    grad.addColorStop(1, "rgba(30,40,52,0.08)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, aw, ah);
+
     for (let y = 0; y < CONFIG.rows; y++) {
       for (let x = 0; x < CONFIG.cols; x++) {
         const id = grid.get(x, y);
         if (!id) continue;
         const color = colorById.get(id);
         if (!color) continue;
-        ctx.fillStyle = color;
-        ctx.fillRect(x * cell, y * cell, cell, cell);
+        paintOwnedCell(ctx, x, y, cell, color, this._lipById.get(id) || darken(color, 0.22));
       }
     }
 
-    // soft grid
     ctx.strokeStyle = ARENA.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = 0; x <= CONFIG.cols; x++) {
+    for (let x = 0; x <= CONFIG.cols; x += 2) {
       ctx.moveTo(x * cell + 0.5, 0);
-      ctx.lineTo(x * cell + 0.5, CONFIG.rows * cell);
+      ctx.lineTo(x * cell + 0.5, ah);
     }
-    for (let y = 0; y <= CONFIG.rows; y++) {
+    for (let y = 0; y <= CONFIG.rows; y += 2) {
       ctx.moveTo(0, y * cell + 0.5);
-      ctx.lineTo(CONFIG.cols * cell, y * cell + 0.5);
+      ctx.lineTo(aw, y * cell + 0.5);
     }
     ctx.stroke();
 
@@ -116,7 +132,6 @@ export class Renderer {
   }
 
   /**
-   * Incremental dirty update when few cells change — falls back to full rebuild.
    * @param {import('./grid.js').Grid} grid
    * @param {Map<number, string>} colorById
    */
@@ -133,7 +148,7 @@ export class Renderer {
     for (let i = 0; i < owner.length; i++) {
       if (owner[i] === cache[i]) continue;
       dirty++;
-      if (dirty > 180) {
+      if (dirty > 160) {
         this.rebuildTerrain(grid, colorById);
         return;
       }
@@ -142,11 +157,11 @@ export class Renderer {
       const id = owner[i];
       if (!id) {
         ctx.fillStyle = ((x + y) & 1) === 0 ? ARENA.empty : ARENA.emptyAlt;
+        ctx.fillRect(x * cell, y * cell, cell + 0.5, cell + 0.5);
       } else {
-        ctx.fillStyle = colorById.get(id) || ARENA.empty;
+        const color = colorById.get(id) || ARENA.empty;
+        paintOwnedCell(ctx, x, y, cell, color, this._lipById.get(id) || darken(color, 0.22));
       }
-      // Fill without per-cell stroke — avoids seam artifacts
-      ctx.fillRect(x * cell, y * cell, cell + 0.5, cell + 0.5);
       cache[i] = id;
     }
   }
@@ -158,15 +173,16 @@ export class Renderer {
    */
   follow(focusX, focusY, instant = false) {
     const cell = this.cell;
+    const aw = CONFIG.cols * cell;
+    const ah = CONFIG.rows * cell;
     this.targetCamX = focusX * cell + cell / 2 - this.viewW / 2;
     this.targetCamY = focusY * cell + cell / 2 - this.viewH / 2;
-    const maxX = CONFIG.cols * cell - this.viewW;
-    const maxY = CONFIG.rows * cell - this.viewH;
+    const maxX = aw - this.viewW;
+    const maxY = ah - this.viewH;
     this.targetCamX = clamp(this.targetCamX, Math.min(0, maxX), Math.max(0, maxX));
     this.targetCamY = clamp(this.targetCamY, Math.min(0, maxY), Math.max(0, maxY));
     const dx = this.targetCamX - this.camX;
     const dy = this.targetCamY - this.camY;
-    // Snap on huge deltas (resize / focus changes) so the view never "tears" away
     if (instant || Math.hypot(dx, dy) > Math.max(this.viewW, this.viewH) * 0.4) {
       this.camX = this.targetCamX;
       this.camY = this.targetCamY;
@@ -191,8 +207,13 @@ export class Renderer {
     const cell = this.cell;
     const aw = CONFIG.cols * cell;
     const ah = CONFIG.rows * cell;
+    const now = performance.now();
 
-    ctx.fillStyle = ARENA.outside;
+    // Outside surround — subtle slate gradient so gaps never look like a bug
+    const bg = ctx.createLinearGradient(0, 0, this.viewW, this.viewH);
+    bg.addColorStop(0, ARENA.outsideHi);
+    bg.addColorStop(1, ARENA.outside);
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
 
     this.syncTerrain(grid, fillById);
@@ -200,46 +221,55 @@ export class Renderer {
     ctx.save();
     ctx.translate(-this.camX, -this.camY);
 
-    // Outer wall frame — clearly marks the lethal boundary
-    const wall = Math.max(10, cell * 0.85);
-    ctx.fillStyle = "#151b24";
+    // Thick wall frame
+    const wall = Math.max(12, cell * 0.9);
+    ctx.fillStyle = ARENA.wall;
     ctx.fillRect(-wall, -wall, aw + wall * 2, wall);
     ctx.fillRect(-wall, ah, aw + wall * 2, wall);
     ctx.fillRect(-wall, 0, wall, ah);
     ctx.fillRect(aw, 0, wall, ah);
+    ctx.fillStyle = ARENA.wallLip;
+    ctx.fillRect(-wall, wall - 3, aw + wall * 2, 3);
+    ctx.fillRect(-wall, ah, aw + wall * 2, 3);
 
-    if (this.terrain) {
-      ctx.drawImage(this.terrain, 0, 0);
-    }
+    if (this.terrain) ctx.drawImage(this.terrain, 0, 0);
 
-    // Inner lip
     ctx.strokeStyle = ARENA.borderInner;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = Math.max(3, cell * 0.18);
     ctx.strokeRect(2, 2, aw - 4, ah - 4);
     ctx.strokeStyle = ARENA.border;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = Math.max(5, cell * 0.28);
     ctx.strokeRect(-2, -2, aw + 4, ah + 4);
 
-    // Approach warning bands
-    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells) {
-      const pulse = 0.28 + 0.22 * Math.sin(performance.now() * 0.01);
-      ctx.fillStyle = `rgba(224, 169, 59, ${pulse.toFixed(2)})`;
-      const band = cell * 1.15;
+    // Near-edge warning bands on the arena itself
+    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells && !effects.reduced) {
+      const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
+      const pulse = 0.18 + 0.28 * urgency * (0.55 + 0.45 * Math.sin(now * 0.014));
+      ctx.fillStyle = `rgba(224, 169, 59, ${pulse.toFixed(3)})`;
+      const band = cell * (1.05 + 0.35 * urgency);
       if (focus.x <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, band, ah);
       if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells) ctx.fillRect(aw - band, 0, band, ah);
       if (focus.y <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, aw, band);
       if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells) ctx.fillRect(0, ah - band, aw, band);
     }
 
-    // Fill sweep overlays
+    // Fill sweep — colored wash then bright crest
     for (let i = 0; i < effects.fills.length; i++) {
       const f = effects.fills[i];
       if (!f.active) continue;
       const p = Math.min(1, f.t / f.duration);
-      ctx.globalAlpha = 0.35 * (1 - p);
-      ctx.fillStyle = "#ffffff";
-      const count = Math.floor(f.cells.length * Math.min(1, p * 1.25));
+      const count = Math.floor(f.cells.length * Math.min(1, p * 1.35 + 0.08));
+      ctx.globalAlpha = 0.55 * (1 - p * 0.85);
+      ctx.fillStyle = f.color || "#ffffff";
       for (let c = 0; c < count; c++) {
+        const cellPos = f.cells[c];
+        const inset = cell * 0.06;
+        ctx.fillRect(cellPos.x * cell + inset, cellPos.y * cell + inset, cell - inset * 2, cell - inset * 2);
+      }
+      ctx.globalAlpha = 0.42 * (1 - p);
+      ctx.fillStyle = "#ffffff";
+      const crest = Math.max(0, count - Math.floor(f.cells.length * 0.2));
+      for (let c = crest; c < count; c++) {
         const cellPos = f.cells[c];
         ctx.fillRect(cellPos.x * cell, cellPos.y * cell, cell, cell);
       }
@@ -250,43 +280,70 @@ export class Renderer {
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive || !p.trail.length) continue;
-      ctx.fillStyle = p.skin.trail;
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         const pulse = effects.reduced
-          ? 0.9
-          : 0.75 + 0.25 * Math.sin((t + performance.now() * 0.01) * 0.35);
+          ? 0.88
+          : 0.72 + 0.28 * Math.sin((t + now * 0.01) * 0.35);
         ctx.globalAlpha = pulse;
-        const pad = cell * 0.12;
-        ctx.fillRect(c.x * cell + pad, c.y * cell + pad, cell - pad * 2, cell - pad * 2);
+        const pad = cell * 0.14;
+        roundRect(ctx, c.x * cell + pad, c.y * cell + pad, cell - pad * 2, cell - pad * 2, cell * 0.16);
+        ctx.fillStyle = p.skin.trail;
+        ctx.fill();
       }
       ctx.globalAlpha = 1;
     }
 
-    // Heads
+    // Heads + name tags
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
       if (!p.alive) continue;
       const x = p.x * cell;
       const y = p.y * cell;
-      const inset = cell * 0.08;
-      ctx.fillStyle = p.skin.head;
-      ctx.fillRect(x + inset, y + inset, cell - inset * 2, cell - inset * 2);
-      // direction notch
-      ctx.fillStyle = "#f4f7fa";
-      const n = cell * 0.18;
       const cx = x + cell / 2;
       const cy = y + cell / 2;
-      ctx.fillRect(cx + p.dir.x * cell * 0.22 - n / 2, cy + p.dir.y * cell * 0.22 - n / 2, n, n);
+      const r = cell * 0.42;
 
-      if (p.graceTicks > 0) {
-        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.beginPath();
+      ctx.arc(cx, cy + 1.5, r + 1.2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(10,14,20,0.32)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = p.skin.fill;
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
+      ctx.fillStyle = p.skin.head;
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, cell * 0.09);
+      ctx.strokeStyle = p === focus ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.4)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Direction pip
+      ctx.beginPath();
+      ctx.arc(cx + p.dir.x * r * 0.48, cy + p.dir.y * r * 0.48, Math.max(2.2, cell * 0.12), 0, Math.PI * 2);
+      ctx.fillStyle = "#f7fafc";
+      ctx.fill();
+
+      if (p.graceTicks > 0 && !effects.reduced) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 3 + Math.sin(now * 0.01) * 1.2, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
         ctx.lineWidth = 2;
-        ctx.strokeRect(x - 2, y - 2, cell + 4, cell + 4);
-      } else if (p === focus) {
-        ctx.strokeStyle = "rgba(255,255,255,0.55)";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x + 1, y + 1, cell - 2, cell - 2);
+        ctx.stroke();
+      }
+
+      const showTag =
+        p === focus ||
+        p.isHuman ||
+        (focus && Math.hypot(p.x - focus.x, p.y - focus.y) < 14);
+      if (showTag) {
+        const nearTop = p.y <= 2;
+        drawNameTag(ctx, p.name, cx, nearTop ? y + cell + 2 : y - cell * 0.05, p === focus, nearTop);
       }
     }
 
@@ -298,25 +355,114 @@ export class Renderer {
       ctx.globalAlpha = a;
       ctx.fillStyle = p.color;
       const s = p.size * a;
-      ctx.fillRect(p.x * cell - s / 2, p.y * cell - s / 2, s, s);
+      ctx.beginPath();
+      ctx.arc(p.x * cell, p.y * cell, s * 0.6, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // Score pops
-    ctx.font = `700 ${Math.max(12, cell * 0.7)}px Outfit, sans-serif`;
+    ctx.font = `700 ${Math.max(13, cell * 0.72)}px Outfit, sans-serif`;
     ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
     for (let i = 0; i < effects.pops.length; i++) {
       const p = effects.pops[i];
       if (!p.active) continue;
       const u = p.t / p.duration;
       ctx.globalAlpha = 1 - u;
       ctx.fillStyle = p.color;
-      ctx.fillText(p.text, p.x * cell, (p.y - u * 1.6) * cell);
+      ctx.fillText(p.text, p.x * cell, (p.y - u * 1.7) * cell);
     }
     ctx.globalAlpha = 1;
 
     ctx.restore();
+
+    // Screen-space edge vignette when approaching the wall
+    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells) {
+      const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
+      const pulse = effects.reduced ? 1 : 0.7 + 0.3 * Math.sin(now * 0.014);
+      const alpha = (0.28 + 0.42 * urgency) * pulse;
+      drawEdgeVignette(ctx, this.viewW, this.viewH, focus, alpha);
+    }
   }
+}
+
+function paintOwnedCell(ctx, x, y, cell, fill, lip) {
+  const px = x * cell;
+  const py = y * cell;
+  ctx.fillStyle = fill;
+  ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
+  const lipW = Math.max(2, cell * 0.16);
+  ctx.fillStyle = lip;
+  ctx.fillRect(px, py + cell - lipW, cell + 0.5, lipW);
+  ctx.fillRect(px + cell - lipW, py, lipW, cell + 0.5);
+  // soft top / left highlight for a carved-tile feel
+  ctx.fillStyle = "rgba(255,255,255,0.14)";
+  ctx.fillRect(px, py, cell + 0.5, Math.max(1.5, cell * 0.1));
+  ctx.fillRect(px, py, Math.max(1.2, cell * 0.08), cell + 0.5);
+}
+
+function drawNameTag(ctx, name, cx, headTop, emphasis, preferBelow = false) {
+  const label = String(name || "").slice(0, 12);
+  ctx.font = `${emphasis ? 700 : 600} ${emphasis ? 12 : 11}px Outfit, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  const tw = ctx.measureText(label).width;
+  const padX = 8;
+  const h = 18;
+  const w = tw + padX * 2;
+  const x = cx - w / 2;
+  const y = preferBelow ? headTop + 4 : headTop - h - 4;
+  roundRect(ctx, x, y, w, h, 6);
+  ctx.fillStyle = emphasis ? "rgba(16, 22, 30, 0.92)" : "rgba(16, 22, 30, 0.78)";
+  ctx.fill();
+  ctx.strokeStyle = emphasis ? "rgba(110, 212, 154, 0.6)" : "rgba(255,255,255,0.14)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = "#f2f5f8";
+  ctx.fillText(label, cx, y + h - 4);
+}
+
+function drawEdgeVignette(ctx, w, h, focus, alpha) {
+  const thick = Math.max(72, Math.min(w, h) * 0.2);
+  const sides = [];
+  if (focus.x <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: thick, y1: 0, rx: 0, ry: 0, rw: thick, rh: h });
+  if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells)
+    sides.push({ x0: w, y0: 0, x1: w - thick, y1: 0, rx: w - thick, ry: 0, rw: thick, rh: h });
+  if (focus.y <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: 0, y1: thick, rx: 0, ry: 0, rw: w, rh: thick });
+  if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells)
+    sides.push({ x0: 0, y0: h, x1: 0, y1: h - thick, rx: 0, ry: h - thick, rw: w, rh: thick });
+
+  for (const s of sides) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(s.rx, s.ry, s.rw, s.rh);
+    ctx.clip();
+    const g = ctx.createLinearGradient(s.x0, s.y0, s.x1, s.y1);
+    g.addColorStop(0, `rgba(196, 96, 28, ${alpha.toFixed(3)})`);
+    g.addColorStop(0.5, `rgba(120, 52, 16, ${(alpha * 0.4).toFixed(3)})`);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(s.rx, s.ry, s.rw, s.rh);
+    ctx.restore();
+  }
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function darken(hex, amount) {
+  const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+  if (!m) return hex;
+  const ch = (i) => Math.max(0, Math.min(255, Math.round(parseInt(m[i], 16) * (1 - amount))));
+  return `#${ch(1).toString(16).padStart(2, "0")}${ch(2).toString(16).padStart(2, "0")}${ch(3).toString(16).padStart(2, "0")}`;
 }
 
 function clamp(v, lo, hi) {

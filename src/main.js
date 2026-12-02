@@ -98,6 +98,7 @@ function play() {
   fillById.clear();
   game.start(nick);
   for (const p of game.players) fillById.set(p.id, p.skin.fill);
+  renderer.setPalette(fillById, game.players);
 
   overlay?.classList.add("hidden");
   screenOver?.classList.add("hidden");
@@ -201,6 +202,7 @@ function frame(ts) {
       game.human?.alive &&
       edgeDist <= CONFIG.edgeWarnCells;
     edgeWarnEl.classList.toggle("hidden", !show);
+    edgeWarnEl.classList.toggle("is-urgent", show && edgeDist <= 2);
   }
 
   lbTimer -= dt;

@@ -85,7 +85,7 @@ export class Effects {
     f.cells = cells;
     f.color = color;
     f.t = 0;
-    f.duration = Math.min(0.55, 0.18 + cells.length * 0.0009);
+    f.duration = Math.min(0.85, 0.32 + cells.length * 0.0014);
   }
 
   /**
