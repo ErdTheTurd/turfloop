@@ -108,9 +108,15 @@
             <input id="nickname" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="Your name" />
           </label>
 
-          <div class="mode-seg" role="group" aria-label="Game mode">
-            <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual">Individual</button>
-            <button type="button" class="mode-btn" data-mode="team" id="mode-team">Team</button>
+          <div class="lobby-toggles">
+            <div class="mode-seg" role="group" aria-label="Game mode">
+              <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual" aria-pressed="true">Individual</button>
+              <button type="button" class="mode-btn" data-mode="team" id="mode-team" aria-pressed="false">Team</button>
+            </div>
+            <div class="mode-seg" role="group" aria-label="Connection">
+              <button type="button" class="mode-btn is-active" data-network="online" id="net-online" aria-pressed="true">Online</button>
+              <button type="button" class="mode-btn" data-network="offline" id="net-offline" aria-pressed="false">Offline</button>
+            </div>
           </div>
 
           <div class="lobby-actions">
@@ -177,6 +183,7 @@
       </section>
     </div>
 
+    <p id="connect-notice" class="connect-notice hidden" role="status" aria-live="polite"></p>
   </div>
 
   <script type="module" src="src/main.js"></script>

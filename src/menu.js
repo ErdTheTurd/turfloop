@@ -1,5 +1,5 @@
 /**
- * Menu helpers kept free of DOM so shop gating can be unit-tested.
+ * Menu helpers kept free of DOM so lobby gating can be unit-tested.
  */
 
 /**
@@ -12,3 +12,31 @@ export function canOpenShop(game) {
   if (game.lobbyIdle) return true;
   return !game.running;
 }
+
+/**
+ * @param {unknown} value
+ * @returns {"online" | "offline"}
+ */
+export function normalizeNetwork(value) {
+  return value === "offline" ? "offline" : "online";
+}
+
+/**
+ * @param {unknown} value
+ * @returns {"individual" | "team"}
+ */
+export function normalizeMode(value) {
+  return value === "team" ? "team" : "individual";
+}
+
+/** Online mode joins Supabase Realtime; offline never opens a channel. */
+export function shouldConnectOnline(network) {
+  return normalizeNetwork(network) === "online";
+}
+
+/** Lobby "N playing" presence count is Online-only. */
+export function shouldShowPlayingCount(network) {
+  return shouldConnectOnline(network);
+}
+
+export const CONNECT_FAIL_NOTICE = "Couldn't connect. Playing offline.";

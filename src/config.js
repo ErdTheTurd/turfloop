@@ -79,6 +79,8 @@ export const CONFIG = {
   nicknameKey: "turfloop_nickname",
   lbCollapsedKey: "turfloop_lb_collapsed",
   modeKey: "turfloop_mode",
+  /** "online" | "offline" — lobby network preference */
+  networkKey: "turfloop_network",
 };
 
 /** @type {PlayerSkin[]} */
