@@ -1,4 +1,4 @@
-# Turfloop
+# Loopr
 
 An original territory-claiming browser game. Steer your head, draw a loop outside your land, and claim everything inside. Cut enemy trails to knock them out. Score is the share of the map you own.
 

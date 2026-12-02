@@ -1,5 +1,6 @@
 {
-  "name": "turfloop",
+  "name": "loopr",
+  "description": "Loopr — claim loops, cut trails, own the grid.",
   "private": true,
   "type": "module",
   "scripts": {
