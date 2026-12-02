@@ -19,9 +19,16 @@
     <div id="hud" class="hidden" aria-live="polite">
       <div class="hud-top">
         <div class="brand-mark">Turfloop</div>
-        <div id="leaderboard" class="leaderboard"></div>
+        <div class="lb-wrap">
+          <button type="button" id="lb-toggle" class="lb-toggle" aria-expanded="false" aria-controls="leaderboard" title="Toggle standings">
+            <span class="lb-toggle-label">Standings</span>
+            <span class="lb-chevron" aria-hidden="true"></span>
+          </button>
+          <div id="leaderboard" class="leaderboard is-collapsed"></div>
+        </div>
       </div>
       <div class="hud-hint" id="hud-hint">Arrows / WASD to steer</div>
+      <div id="edge-warn" class="edge-warn hidden">Arena edge</div>
       <div id="freeze-banner" class="freeze-banner hidden">Get ready</div>
     </div>
 

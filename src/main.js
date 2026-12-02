@@ -9,7 +9,9 @@ const screenTitle = document.getElementById("screen-title");
 const screenOver = document.getElementById("screen-over");
 const hud = document.getElementById("hud");
 const leaderboardEl = document.getElementById("leaderboard");
+const lbToggle = document.getElementById("lb-toggle");
 const hudHint = document.getElementById("hud-hint");
+const edgeWarnEl = document.getElementById("edge-warn");
 const freezeBanner = document.getElementById("freeze-banner");
 const nickInput = /** @type {HTMLInputElement} */ (document.getElementById("nickname"));
 const btnPlay = document.getElementById("btn-play");
@@ -33,6 +35,7 @@ let last = 0;
 let lbTimer = 0;
 let hintTimer = 0;
 let showingOver = false;
+let lbCollapsed = loadLbCollapsed();
 
 function loadNick() {
   try {
@@ -48,6 +51,32 @@ function saveNick(n) {
   } catch {
     /* ignore */
   }
+}
+
+function loadLbCollapsed() {
+  try {
+    const v = localStorage.getItem(CONFIG.lbCollapsedKey);
+    if (v === null) return true; // default collapsed on small screens
+    return v === "1";
+  } catch {
+    return true;
+  }
+}
+
+function saveLbCollapsed(v) {
+  try {
+    localStorage.setItem(CONFIG.lbCollapsedKey, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+function syncLbCollapsedUI() {
+  if (!leaderboardEl || !lbToggle) return;
+  leaderboardEl.classList.toggle("is-collapsed", lbCollapsed);
+  lbToggle.setAttribute("aria-expanded", lbCollapsed ? "false" : "true");
+  const label = lbToggle.querySelector(".lb-toggle-label");
+  if (label) label.textContent = lbCollapsed ? "You" : "Standings";
 }
 
 function showTitle() {
@@ -86,6 +115,7 @@ function play() {
     hudHint.classList.add("show");
   }
   hintTimer = 3800;
+  syncLbCollapsedUI();
   updateLeaderboard(true);
 }
 
@@ -124,7 +154,7 @@ function updateLeaderboard(force = false) {
       (r) => `
       <div class="lb-row${r.you ? " you" : ""}">
         <span class="lb-swatch" style="background:${r.color}"></span>
-        <span class="lb-name">${escapeHtml(r.name)}${r.alive ? "" : ""}</span>
+        <span class="lb-name">${escapeHtml(r.name)}</span>
         <span class="lb-score">${r.pct.toFixed(1)}%</span>
       </div>`
     )
@@ -150,16 +180,27 @@ function frame(ts) {
 
   if (game.over && !showingOver) showOver();
 
-  // Always track the human — never jump to a bot camera mid-round
   if (game.human) renderer.follow(game.human.x, game.human.y, false);
 
+  const edgeDist = game.humanEdgeDistance();
   renderer.draw({
     grid: game.grid,
     players: game.players,
     fillById,
     effects: game.effects,
     focus: game.human,
+    edgeDist,
   });
+
+  if (edgeWarnEl) {
+    const show =
+      game.running &&
+      !game.over &&
+      game.freezeTicks <= 0 &&
+      game.human?.alive &&
+      edgeDist <= CONFIG.edgeWarnCells;
+    edgeWarnEl.classList.toggle("hidden", !show);
+  }
 
   lbTimer -= dt;
   if (lbTimer <= 0 && game.players.length) {
@@ -188,6 +229,12 @@ function onResize() {
   if (game.human) renderer.follow(game.human.x, game.human.y, true);
 }
 
+lbToggle?.addEventListener("click", () => {
+  lbCollapsed = !lbCollapsed;
+  saveLbCollapsed(lbCollapsed);
+  syncLbCollapsedUI();
+});
+
 btnPlay?.addEventListener("click", () => play());
 btnAgain?.addEventListener("click", () => play());
 btnMenu?.addEventListener("click", () => showTitle());
@@ -198,11 +245,11 @@ nickInput?.addEventListener("keydown", (e) => {
 window.addEventListener("resize", onResize);
 
 nickInput.value = loadNick();
+syncLbCollapsedUI();
 onResize();
 showTitle();
 raf = requestAnimationFrame(frame);
 
-// Warm first paint of empty arena behind the menu
 game.grid.clear();
 renderer.rebuildTerrain(game.grid, fillById);
 renderer.draw({
@@ -211,4 +258,5 @@ renderer.draw({
   fillById,
   effects: game.effects,
   focus: null,
+  edgeDist: 99,
 });

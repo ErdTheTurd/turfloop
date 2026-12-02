@@ -1,4 +1,4 @@
-import { CONFIG, DIRS, DIR_LIST, SKINS, opposite } from "./config.js";
+import { CONFIG, DIRS, DIR_LIST, SKINS, opposite, botAggression } from "./config.js";
 import { Grid } from "./grid.js";
 import { Player, resetEntityIds } from "./player.js";
 import { chooseBotDir } from "./bots.js";
@@ -26,6 +26,7 @@ export class Game {
     this.endedAt = 0;
     this.humanPeakPct = 0;
     this.freezeTicks = 0;
+    this.humanEdgeForgiveLeft = 0;
     /** @type {"knockout"|"victory"|""} */
     this.overKind = "";
     /** @type {Array<{x:number,y:number}>} */
@@ -49,40 +50,80 @@ export class Game {
     this.humanPeakPct = 0;
     this.overKind = "";
     this.freezeTicks = CONFIG.roundFreezeTicks;
+    this.humanEdgeForgiveLeft = CONFIG.humanEdgeForgive;
     this.effects.refreshMotionPref();
 
     const skins = SKINS.map((s) => ({ ...s }));
     skins[0].name = (nickname || "You").slice(0, 12);
 
     const used = [];
-    for (let i = 0; i < 1 + CONFIG.botCount; i++) {
-      const skin = skins[i];
-      const spawn = this._spawnAway(used, CONFIG.startTerritory);
+    // Human first, biased toward map center so the opening has room
+    {
+      const skin = skins[0];
+      const radius = CONFIG.startTerritory + CONFIG.humanStartBonus;
+      const spawn = this._spawnAway(used, radius, true);
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir);
-      p.graceTicks = CONFIG.spawnGraceTicks + (skin.isHuman ? CONFIG.humanGraceBonus : 0);
+      p.graceTicks = CONFIG.spawnGraceTicks + CONFIG.humanGraceBonus;
+      this.grid.paintBlock(spawn.x, spawn.y, radius, p.id);
+      p.cellsOwned = this.grid.countOwner(p.id);
+      this.players.push(p);
+      this.human = p;
+    }
+    for (let i = 1; i < 1 + CONFIG.botCount; i++) {
+      const skin = skins[i];
+      const spawn = this._spawnAway(used, CONFIG.startTerritory, false);
+      used.push(spawn);
+      const dir = faceInward(spawn.x, spawn.y);
+      const p = new Player(skin, spawn, dir);
+      p.graceTicks = CONFIG.spawnGraceTicks;
       this.grid.paintBlock(spawn.x, spawn.y, CONFIG.startTerritory, p.id);
       p.cellsOwned = this.grid.countOwner(p.id);
       this.players.push(p);
     }
-    this.human = this.players[0];
   }
 
-  _spawnAway(used, radius) {
+  /**
+   * @param {Array<{x:number,y:number}>} used
+   * @param {number} radius
+   * @param {boolean} preferCenter
+   */
+  _spawnAway(used, radius, preferCenter = false) {
     const minSep = CONFIG.minSpawnSeparation;
-    for (let attempt = 0; attempt < 80; attempt++) {
+    let best = null;
+    let bestScore = -Infinity;
+    for (let attempt = 0; attempt < 100; attempt++) {
       const s = this.grid.findSpawn(radius);
-      if (used.every((u) => Math.hypot(u.x - s.x, u.y - s.y) >= minSep)) {
-        return s;
+      const sepOk = used.every((u) => Math.hypot(u.x - s.x, u.y - s.y) >= minSep);
+      if (!sepOk) continue;
+      let score = Math.random();
+      if (preferCenter) {
+        const cx = CONFIG.cols / 2;
+        const cy = CONFIG.rows / 2;
+        score += 40 - Math.hypot(s.x - cx, s.y - cy);
+      } else if (this.human) {
+        // Bots prefer distance from human
+        score += Math.hypot(s.x - this.human.x, s.y - this.human.y);
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
       }
     }
-    return this.grid.findSpawn(radius);
+    return best || this.grid.findSpawn(radius);
   }
 
   /** @param {typeof DIRS[keyof typeof DIRS]} dir */
   setHumanDir(dir) {
     if (!this.human || !this.human.alive || this.over) return;
+    // During freeze, accept any facing (including reverse) and apply now so
+    // the first moving tick is instant.
+    if (this.freezeTicks > 0) {
+      this.human.dir = dir;
+      this.human.nextDir = dir;
+      return;
+    }
     this.human.setDirection(dir);
   }
 
@@ -116,13 +157,9 @@ export class Game {
       }
     }
 
-    // Opening freeze — player can still queue turns
+    // Opening freeze — human facing already applied in setHumanDir
     if (this.freezeTicks > 0) {
       this.freezeTicks--;
-      for (const p of this.players) {
-        if (!p.alive) continue;
-        if (!opposite(p.dir, p.nextDir)) p.dir = p.nextDir;
-      }
       return;
     }
 
@@ -137,8 +174,8 @@ export class Game {
     for (const p of this.players) {
       if (!p.alive) continue;
       if (!opposite(p.dir, p.nextDir)) p.dir = p.nextDir;
-      // Grace: stay on your starter land so openings aren't instant KO
-      if (p.graceTicks > 0 && !p.outside) {
+      // Bots stay on pad during grace; human may leave immediately after Go!
+      if (!p.isHuman && p.graceTicks > 0 && !p.outside) {
         stayOnLand(p, this.grid);
       }
     }
@@ -153,7 +190,8 @@ export class Game {
       const ny = p.y + p.dir.y;
 
       if (!this.grid.inBounds(nx, ny)) {
-        if (p.graceTicks > 0) {
+        if (p.graceTicks > 0 || (p.isHuman && this.humanEdgeForgiveLeft > 0)) {
+          if (p.isHuman && p.graceTicks <= 0) this.humanEdgeForgiveLeft--;
           p.dir = faceInward(p.x, p.y);
           p.nextDir = p.dir;
           continue;
@@ -162,8 +200,8 @@ export class Game {
         continue;
       }
 
-      // Still in grace and about to leave land — hold position
-      if (p.graceTicks > 0 && !p.outside && this.grid.get(nx, ny) !== p.id) {
+      // Bots still in grace and about to leave land — hold position
+      if (!p.isHuman && p.graceTicks > 0 && !p.outside && this.grid.get(nx, ny) !== p.id) {
         continue;
       }
 
@@ -184,6 +222,11 @@ export class Game {
         }
       }
       if (cut) {
+        const agg = botAggression(this.tick);
+        // Opening: bots don't cash accidental cuts on a fresh human
+        if (!p.isHuman && cut.isHuman && agg < 0.45) {
+          continue;
+        }
         this.kill(cut, p, "cut");
       }
 
@@ -323,12 +366,20 @@ export class Game {
   /** @param {Player} p */
   respawn(p) {
     const others = this.players.filter((o) => o !== p && o.alive).map((o) => ({ x: o.x, y: o.y }));
-    const spawn = this._spawnAway(others, CONFIG.startTerritory);
+    const radius = CONFIG.startTerritory + (p.isHuman ? CONFIG.humanStartBonus : 0);
+    const spawn = this._spawnAway(others, radius, !!p.isHuman);
     const dir = faceInward(spawn.x, spawn.y);
     p.reset(spawn, dir);
     p.graceTicks = CONFIG.spawnGraceTicks + (p.isHuman ? CONFIG.humanGraceBonus : 0);
-    this.grid.paintBlock(spawn.x, spawn.y, CONFIG.startTerritory, p.id);
+    this.grid.paintBlock(spawn.x, spawn.y, radius, p.id);
     p.cellsOwned = this.grid.countOwner(p.id);
+  }
+
+  /** Distance from human head to nearest arena edge (cells). */
+  humanEdgeDistance() {
+    if (!this.human || !this.human.alive) return 99;
+    const { x, y } = this.human;
+    return Math.min(x, y, CONFIG.cols - 1 - x, CONFIG.rows - 1 - y);
   }
 
   /**

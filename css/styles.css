@@ -278,8 +278,49 @@ body {
   text-shadow: 0 1px 0 rgba(0, 0, 0, 0.35);
 }
 
+.lb-wrap {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.lb-toggle {
+  display: none;
+  appearance: none;
+  border: 1px solid rgba(68, 80, 98, 0.9);
+  background: rgba(30, 38, 48, 0.82);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 10px;
+  padding: 7px 10px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lb-chevron {
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid var(--ink-muted);
+  transition: transform 140ms ease;
+}
+
+.lb-toggle[aria-expanded="true"] .lb-chevron {
+  transform: rotate(180deg);
+}
+
 .leaderboard {
   min-width: 148px;
+  max-width: min(200px, 42vw);
   background: rgba(30, 38, 48, 0.78);
   border: 1px solid rgba(68, 80, 98, 0.9);
   border-radius: 12px;
@@ -300,6 +341,10 @@ body {
 
 .lb-row.you {
   background: rgba(88, 194, 125, 0.16);
+}
+
+.lb-row.is-hidden {
+  display: none;
 }
 
 .lb-swatch {
@@ -410,6 +455,52 @@ body {
   }
 }
 
+.edge-warn {
+  position: absolute;
+  left: 50%;
+  top: calc(56px + var(--safe-top));
+  transform: translateX(-50%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(120, 78, 16, 0.88);
+  border: 1px solid rgba(224, 169, 59, 0.85);
+  color: #ffe7b0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+@media (max-width: 720px) {
+  .lb-toggle {
+    display: flex;
+    margin-bottom: 6px;
+  }
+
+  .leaderboard {
+    min-width: 0;
+    width: min(148px, 38vw);
+    padding: 6px;
+    gap: 2px;
+  }
+
+  .leaderboard.is-collapsed .lb-row:not(.you) {
+    display: none;
+  }
+
+  .lb-row {
+    font-size: 0.75rem;
+    padding: 3px 5px;
+    gap: 6px;
+  }
+
+  .brand-mark {
+    font-size: 0.95rem;
+  }
+}
+
 @media (max-width: 640px) {
   .panel {
     padding: 24px 18px 18px;
@@ -417,10 +508,6 @@ body {
 
   .how {
     font-size: 0.86rem;
-  }
-
-  .leaderboard {
-    min-width: 132px;
   }
 }
 

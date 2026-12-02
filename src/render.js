@@ -184,10 +184,13 @@ export class Renderer {
    * @param {Map<number,string>} args.fillById
    * @param {import('./effects.js').Effects} args.effects
    * @param {import('./player.js').Player|null} args.focus
+   * @param {number} [args.edgeDist]
    */
-  draw({ grid, players, fillById, effects, focus }) {
+  draw({ grid, players, fillById, effects, focus, edgeDist = 99 }) {
     const ctx = this.ctx;
     const cell = this.cell;
+    const aw = CONFIG.cols * cell;
+    const ah = CONFIG.rows * cell;
 
     ctx.fillStyle = ARENA.outside;
     ctx.fillRect(0, 0, this.viewW, this.viewH);
@@ -197,14 +200,36 @@ export class Renderer {
     ctx.save();
     ctx.translate(-this.camX, -this.camY);
 
+    // Outer wall frame — clearly marks the lethal boundary
+    const wall = Math.max(10, cell * 0.85);
+    ctx.fillStyle = "#151b24";
+    ctx.fillRect(-wall, -wall, aw + wall * 2, wall);
+    ctx.fillRect(-wall, ah, aw + wall * 2, wall);
+    ctx.fillRect(-wall, 0, wall, ah);
+    ctx.fillRect(aw, 0, wall, ah);
+
     if (this.terrain) {
       ctx.drawImage(this.terrain, 0, 0);
     }
 
-    // Arena border accent
+    // Inner lip
+    ctx.strokeStyle = ARENA.borderInner;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, aw - 4, ah - 4);
     ctx.strokeStyle = ARENA.border;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(1.5, 1.5, CONFIG.cols * cell - 3, CONFIG.rows * cell - 3);
+    ctx.lineWidth = 6;
+    ctx.strokeRect(-2, -2, aw + 4, ah + 4);
+
+    // Approach warning bands
+    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells) {
+      const pulse = 0.28 + 0.22 * Math.sin(performance.now() * 0.01);
+      ctx.fillStyle = `rgba(224, 169, 59, ${pulse.toFixed(2)})`;
+      const band = cell * 1.15;
+      if (focus.x <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, band, ah);
+      if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells) ctx.fillRect(aw - band, 0, band, ah);
+      if (focus.y <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, aw, band);
+      if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells) ctx.fillRect(0, ah - band, aw, band);
+    }
 
     // Fill sweep overlays
     for (let i = 0; i < effects.fills.length; i++) {

@@ -4,16 +4,25 @@ export const CONFIG = {
   cols: 72,
   rows: 72,
   tickMs: 76,
-  startTerritory: 3,
+  /** Starter pad radius (human gets humanStartBonus extra). radius 5 → ~2.3% */
+  startTerritory: 5,
+  humanStartBonus: 1,
   botCount: 5,
-  respawnDelayMs: 1100,
-  spawnGraceTicks: 36,
-  humanGraceBonus: 12,
-  roundFreezeTicks: 20,
-  minSpawnSeparation: 18,
-  maxTrailWarn: 180,
+  respawnDelayMs: 1200,
+  spawnGraceTicks: 24,
+  humanGraceBonus: 8,
+  roundFreezeTicks: 22,
+  minSpawnSeparation: 26,
+  /** Bots ignore the human until this many ticks after freeze ends */
+  botWarmupTicks: 160,
+  /** Extra ticks to ramp from passive → full aggression */
+  botRampTicks: 220,
+  edgeWarnCells: 5,
+  /** Human gets this many free edge bounces after freeze (opening fairness) */
+  humanEdgeForgive: 2,
   cameraLerp: 0.14,
   nicknameKey: "turfloop_nickname",
+  lbCollapsedKey: "turfloop_lb_collapsed",
 };
 
 /** Distinct flat player colors — readable on the slate arena. */
@@ -30,9 +39,11 @@ export const SKINS = [
 export const ARENA = {
   empty: "#b7c0cb",
   emptyAlt: "#aeb8c4",
-  border: "#8e99a8",
+  border: "#5c6b7d",
+  borderInner: "#dfe5ec",
   outside: "#1e2630",
   gridLine: "rgba(40, 50, 62, 0.12)",
+  edgeWarn: "rgba(224, 169, 59, 0.55)",
 };
 
 export const DIRS = {
@@ -50,4 +61,11 @@ export function opposite(a, b) {
 
 export function prefersReducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** 0 = opening passive, 1 = full aggression. */
+export function botAggression(tick) {
+  const t = tick - CONFIG.botWarmupTicks;
+  if (t <= 0) return 0;
+  return Math.min(1, t / CONFIG.botRampTicks);
 }
