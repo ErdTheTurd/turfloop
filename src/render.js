@@ -397,6 +397,7 @@ export class Renderer {
       const sideB = { x: p.x + p.dir.y, y: p.y - p.dir.x };
       // Static trail alpha — per-bead sin() was a measurable GC/CPU cost
       const baseA = p.effectivelyInvisible ? 0.42 : 0.9;
+      const lipColor = darken(p.skin.trail, 0.18);
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
         ctx.globalAlpha = baseA;
@@ -415,7 +416,7 @@ export class Renderer {
         ctx.fillStyle = p.skin.trail;
         ctx.fill();
         // Flat lip, no glossy rim
-        ctx.fillStyle = darken(p.skin.trail, 0.18);
+        ctx.fillStyle = lipColor;
         ctx.fillRect(bx, by + bw - Math.max(2, cell * 0.12), bw, Math.max(2, cell * 0.12));
       }
       ctx.globalAlpha = 1;

@@ -730,12 +730,6 @@ body {
     font-size: 0.8rem;
     padding: 8px 12px;
   }
-
-  .pickup-toast {
-    bottom: calc(210px + var(--safe-bottom));
-    max-width: min(280px, calc(100% - 28px));
-    padding: 10px 12px;
-  }
 }
 
 .hud-hint.show {

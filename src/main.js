@@ -106,6 +106,7 @@ let lobbyDemo = false;
 let lobbyDemoPaused = false;
 /** @type {ReturnType<typeof setTimeout> | 0} */
 let pickupToastTimer = 0;
+let pickupToastHideTimer = 0;
 let freshSlot = -1;
 let freshSlotUntil = 0;
 /** @type {ReturnType<typeof setTimeout> | 0} */
@@ -903,16 +904,19 @@ function hidePickupToast() {
     clearTimeout(pickupToastTimer);
     pickupToastTimer = 0;
   }
+  clearTimeout(pickupToastHideTimer);
+  pickupToastHideTimer = 0;
   if (!pickupToastEl) return;
   pickupToastEl.classList.add("is-out");
   pickupToastEl.classList.remove("is-in");
   const finish = () => {
+    pickupToastHideTimer = 0;
     pickupToastEl.classList.add("hidden");
     pickupToastEl.classList.remove("is-out");
     pickupToastEl.innerHTML = "";
   };
   if (prefersReducedMotion()) finish();
-  else setTimeout(finish, 180);
+  else pickupToastHideTimer = setTimeout(finish, 180);
 }
 
 /**
@@ -925,6 +929,8 @@ function showPickupToast(notice) {
     clearTimeout(pickupToastTimer);
     pickupToastTimer = 0;
   }
+  clearTimeout(pickupToastHideTimer);
+  pickupToastHideTimer = 0;
   let html = "";
   if (notice.kind === "full") {
     html = `<span class="pickup-toast-icon" aria-hidden="true">▣</span>
