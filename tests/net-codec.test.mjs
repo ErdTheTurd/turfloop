@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { rleEncode, rleDecode, gridDelta, applyGridDelta, packTrail, unpackTrail } from "../src/net/codec.js";
-import { CHANNEL_PREFIX, roomChannel, onlineChannel } from "../src/net/config.js";
+import { CHANNEL_PREFIX, roomChannel, onlineChannel, NET } from "../src/net/config.js";
 
 describe("net codec", () => {
   it("round-trips RLE ownership", () => {
@@ -42,5 +42,14 @@ describe("channel names", () => {
     assert.equal(onlineChannel().startsWith(CHANNEL_PREFIX), true);
     assert.equal(roomChannel("individual", 1), "turfloop:room:individual:1");
     assert.equal(roomChannel("team", 2), "turfloop:room:team:2");
+  });
+});
+
+describe("shared Supabase rate etiquette", () => {
+  it("caps humans and keeps snaps/inputs at or under ~15–20 Hz", () => {
+    assert.ok(NET.maxHumans <= 12);
+    assert.ok(NET.snapshotMs >= 50, "snapshots must not exceed ~20 Hz");
+    assert.ok(NET.inputMs >= 50, "inputs must not exceed ~20 Hz");
+    assert.equal(CHANNEL_PREFIX, "turfloop:");
   });
 });

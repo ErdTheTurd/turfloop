@@ -2,7 +2,7 @@ import { CONFIG } from "./config.js";
 
 /** @typedef {"tutorial"|"turret"|"pickup"|"gear"|"heli"|"boost"} TipId */
 
-/** @type {Record<TipId, { title: string, body: string }>} */
+/** Lobby-only tip copy — never shown as in-game overlays. */
 export const TIP_COPY = {
   tutorial: {
     title: "How to play",
@@ -29,6 +29,15 @@ export const TIP_COPY = {
     body: "Boosting is fast but your collision trail is 3 wide — easy for foes to cut. Closing a loop still claims as a thin path.",
   },
 };
+
+/** Ordered list for the lobby rotator (excludes the long tutorial). */
+export const LOBBY_ROTATING_TIPS = /** @type {TipId[]} */ ([
+  "turret",
+  "pickup",
+  "boost",
+  "gear",
+  "heli",
+]);
 
 export function loadSeenTips() {
   try {

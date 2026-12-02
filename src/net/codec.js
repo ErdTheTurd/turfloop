@@ -331,6 +331,8 @@ export function applySnapshot(game, snap, localPeerId, scratch = {}) {
     }
     if (Array.isArray(selfBag.inv)) p.inventory = selfBag.inv.slice();
     if (selfBag.invisT != null) p.invisTicks = selfBag.invisT | 0;
+    if (selfBag.heliF != null) p.heliFuel = selfBag.heliF | 0;
+    if (selfBag.heliCd != null) p.heliCooldown = selfBag.heliCd | 0;
     if (Array.isArray(selfBag.cloak)) {
       game.grid.cloak.fill(0);
       for (const i of selfBag.cloak) {
