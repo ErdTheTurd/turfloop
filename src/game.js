@@ -126,7 +126,7 @@ export class Game {
         this.mode === "team"
           ? this._spawnTeam("red", used, radius)
           : this._spawnAway(used, radius, true);
-      if (!spawn) throw new Error("Turfloop: failed to place human spawn");
+      if (!spawn) throw new Error("Loopr: failed to place human spawn");
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skins[0], spawn, dir, {
@@ -161,7 +161,7 @@ export class Game {
         this.mode === "team"
           ? this._spawnTeam(team, used, CONFIG.startTerritory)
           : this._spawnAway(used, CONFIG.startTerritory, false);
-      if (!spawn) throw new Error(`Turfloop: failed to place bot spawn ${i}`);
+      if (!spawn) throw new Error(`Loopr: failed to place bot spawn ${i}`);
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir, {

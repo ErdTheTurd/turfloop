@@ -1,5 +1,5 @@
 /**
- * Deterministic headless gameplay tests for Turfloop v2.
+ * Deterministic headless gameplay tests for Loopr.
  * Run: node --test tests/gameplay.test.mjs
  */
 import { describe, it } from "node:test";
