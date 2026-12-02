@@ -66,6 +66,16 @@ export function chooseBotDir(bot, grid, players, tick) {
   const dangerDir = avoidImmediateDeath(bot, grid, players, rng, human, agg);
   if (dangerDir) return dangerDir;
 
+  // Hard keep-away bubble while aggression is still warming up
+  if (human && human.alive && agg < 0.2) {
+    const dist = Math.hypot(bot.x - human.x, bot.y - human.y);
+    const bubble = agg < 0.05 ? 16 : 12;
+    if (dist < bubble) {
+      const away = steerAwayFrom(bot, human.x, human.y, grid, rng);
+      if (away) return away;
+    }
+  }
+
   if (bot.outside && bot.trail.length > trailBudget(persona, agg)) {
     return steerHome(bot, grid, rng);
   }

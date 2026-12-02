@@ -245,6 +245,9 @@ nickInput?.addEventListener("keydown", (e) => {
 
 window.addEventListener("resize", onResize);
 
+/** Test / debug hook for headless playtests — not required for play. */
+window.__TURFLOOP_GAME__ = game;
+
 nickInput.value = loadNick();
 syncLbCollapsedUI();
 onResize();

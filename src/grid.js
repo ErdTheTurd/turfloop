@@ -65,6 +65,16 @@ export class Grid {
     for (let i = 0; i < o.length; i++) if (o[i] === id) o[i] = 0;
   }
 
+  /** True if every cell in the paint footprint is empty and in bounds. */
+  footprintEmpty(cx, cy, radius) {
+    for (let y = cy - radius; y <= cy + radius; y++) {
+      for (let x = cx - radius; x <= cx + radius; x++) {
+        if (!this.inBounds(x, y) || this.get(x, y) !== 0) return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * Claim enclosed region after a trail closes.
    * Uses border flood through non-id cells; unreached cells become id.
@@ -137,41 +147,63 @@ export class Grid {
   }
 
   /**
-   * Find a clear spawn center far from dense ownership if possible.
+   * Sample a clear spawn that respects separation from `avoid`.
+   * Picks randomly among valid samples — does NOT collapse to map center.
    * @param {number} radius
    * @param {() => number} rand
+   * @param {{avoid?: Array<{x:number,y:number}>, minSep?: number, preferCenter?: boolean, attempts?: number}} [opts]
+   * @returns {{x:number,y:number}|null}
    */
-  /**
-   * @returns {{x:number,y:number}|null} clear center, or null if none found
-   */
-  findSpawn(radius, rand = Math.random) {
+  findSpawn(radius, rand = Math.random, opts = {}) {
+    const { avoid = [], minSep = 0, preferCenter = false, attempts = 160 } = opts;
     const { cols, rows } = this;
-    const margin = radius + 6;
-    let best = null;
-    let bestScore = -Infinity;
+    const margin = radius + 4;
+    const span = cols - margin * 2;
+    if (span <= 0) return null;
 
-    for (let attempt = 0; attempt < 80; attempt++) {
-      const x = margin + ((rand() * (cols - margin * 2)) | 0);
-      const y = margin + ((rand() * (rows - margin * 2)) | 0);
-      let score = 0;
-      let blocked = false;
-      // Paint footprint must be empty — never overwrite territory
-      for (let yy = y - radius; yy <= y + radius && !blocked; yy++) {
-        for (let xx = x - radius; xx <= x + radius; xx++) {
-          if (!this.inBounds(xx, yy) || this.get(xx, yy) !== 0) {
-            blocked = true;
-            break;
-          }
-          score += 1;
-        }
-      }
-      if (blocked) continue;
-      score += Math.min(x, cols - 1 - x, y, rows - 1 - y) * 0.35;
-      if (score > bestScore) {
-        bestScore = score;
-        best = { x, y };
+    /** @type {Array<{x:number,y:number,w:number}>} */
+    const valid = [];
+    const cx = cols / 2;
+    const cy = rows / 2;
+
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const x = margin + ((rand() * span) | 0);
+      const y = margin + ((rand() * span) | 0);
+      if (!this.footprintEmpty(x, y, radius)) continue;
+      if (!avoid.every((u) => Math.hypot(u.x - x, u.y - y) >= minSep)) continue;
+      const distC = Math.hypot(x - cx, y - cy);
+      const w = preferCenter ? 1 / (1 + distC) : 1;
+      valid.push({ x, y, w });
+    }
+
+    if (!valid.length) return null;
+    if (!preferCenter) return valid[(rand() * valid.length) | 0];
+
+    let total = 0;
+    for (const v of valid) total += v.w;
+    let pick = rand() * total;
+    for (const v of valid) {
+      pick -= v.w;
+      if (pick <= 0) return { x: v.x, y: v.y };
+    }
+    return { x: valid[0].x, y: valid[0].y };
+  }
+
+  /**
+   * Deterministic lattice scan when random sampling fails.
+   * @returns {{x:number,y:number}|null}
+   */
+  findSpawnExhaustive(radius, avoid = [], minSep = 0) {
+    const { cols, rows } = this;
+    const margin = radius + 2;
+    const step = Math.max(1, (radius / 2) | 0);
+    for (let y = margin; y < rows - margin; y += step) {
+      for (let x = margin; x < cols - margin; x += step) {
+        if (!this.footprintEmpty(x, y, radius)) continue;
+        if (!avoid.every((u) => Math.hypot(u.x - x, u.y - y) >= minSep)) continue;
+        return { x, y };
       }
     }
-    return best;
+    return null;
   }
 }

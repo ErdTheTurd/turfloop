@@ -17,6 +17,14 @@ Then open `http://localhost:8765/`. Or use the GitHub Pages deploy from this rep
 - Keyboard: arrow keys or WASD
 - Touch: drag / virtual stick
 
+## Tests
+
+```bash
+npm test
+```
+
+Headless, deterministic gameplay checks (spawn separation, idle safety, claim loops, cuts, freeze input, opening distance).
+
 ## Stack
 
 Static HTML, CSS, and canvas JavaScript modules. No build step, no server backend, no analytics.

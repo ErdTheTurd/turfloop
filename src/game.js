@@ -3,10 +3,13 @@ import { Grid } from "./grid.js";
 import { Player, resetEntityIds } from "./player.js";
 import { chooseBotDir } from "./bots.js";
 import { Effects } from "./effects.js";
+import { mulberry32 } from "./rng.js";
 
 /**
  * Core simulation. Pure-ish: no DOM. Future WebRTC can feed remote intents
  * into the same stepPlayers path.
+ *
+ * Test hooks via start(nickname, { seed, botCount, freezeTicks }).
  */
 export class Game {
   constructor() {
@@ -31,12 +34,18 @@ export class Game {
     this.overKind = "";
     /** @type {Array<{x:number,y:number}>} */
     this._claimCells = [];
+    this.seed = 0;
+    /** @type {() => number} */
+    this.rng = Math.random;
+    /** Injectable clock for deterministic tests */
+    this.nowMs = () => performance.now();
   }
 
   /**
    * @param {string} nickname
+   * @param {{seed?: number, botCount?: number, freezeTicks?: number}} [opts]
    */
-  start(nickname) {
+  start(nickname, opts = {}) {
     resetEntityIds();
     this.grid.clear();
     this.players.length = 0;
@@ -45,15 +54,18 @@ export class Game {
     this.running = true;
     this.over = false;
     this.overReason = "";
-    this.startedAt = performance.now();
+    this.startedAt = this.nowMs();
     this.endedAt = 0;
     this.humanPeakPct = 0;
     this.overKind = "";
-    this.freezeTicks = CONFIG.roundFreezeTicks;
+    this.seed = opts.seed != null ? opts.seed | 0 : (Math.random() * 1e9) | 0;
+    this.rng = mulberry32(this.seed);
+    this.freezeTicks = opts.freezeTicks != null ? opts.freezeTicks : CONFIG.roundFreezeTicks;
     this.humanEdgeForgiveLeft = CONFIG.humanEdgeForgive;
     this.effects.clear();
     this.effects.refreshMotionPref();
 
+    const botCount = opts.botCount != null ? opts.botCount : CONFIG.botCount;
     const skins = SKINS.map((s) => ({ ...s }));
     skins[0].name = (nickname || "You").slice(0, 12);
 
@@ -62,7 +74,8 @@ export class Game {
     {
       const skin = skins[0];
       const radius = CONFIG.startTerritory + CONFIG.humanStartBonus;
-      const spawn = this._spawnAway(used, radius, true) || fallbackCenter(radius);
+      const spawn = this._spawnAway(used, radius, true);
+      if (!spawn) throw new Error("Turfloop: failed to place human spawn");
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir);
@@ -72,9 +85,17 @@ export class Game {
       this.players.push(p);
       this.human = p;
     }
-    for (let i = 1; i < 1 + CONFIG.botCount; i++) {
-      const skin = skins[i];
-      const spawn = this._spawnAway(used, CONFIG.startTerritory, false) || fallbackCenter(CONFIG.startTerritory);
+    for (let i = 1; i < 1 + botCount; i++) {
+      const skin = skins[i] || {
+        id: i + 1,
+        name: `Bot${i}`,
+        fill: "#888",
+        trail: "#aaa",
+        head: "#666",
+        persona: "claimer",
+      };
+      const spawn = this._spawnAway(used, CONFIG.startTerritory, false);
+      if (!spawn) throw new Error(`Turfloop: failed to place bot spawn ${i}`);
       used.push(spawn);
       const dir = faceInward(spawn.x, spawn.y);
       const p = new Player(skin, spawn, dir);
@@ -86,36 +107,55 @@ export class Game {
   }
 
   /**
+   * Place a spawn far from `used`, never overwriting territory.
+   * Relaxes separation gradually; lattice-scans as last resort.
    * @param {Array<{x:number,y:number}>} used
    * @param {number} radius
    * @param {boolean} preferCenter
-   */
-  /**
    * @returns {{x:number,y:number}|null}
    */
   _spawnAway(used, radius, preferCenter = false) {
-    const minSep = CONFIG.minSpawnSeparation;
-    let best = null;
-    let bestScore = -Infinity;
-    for (let attempt = 0; attempt < 120; attempt++) {
-      const s = this.grid.findSpawn(radius);
-      if (!s) continue;
-      const sepOk = used.every((u) => Math.hypot(u.x - s.x, u.y - s.y) >= minSep);
-      if (!sepOk) continue;
-      let score = Math.random();
-      if (preferCenter) {
-        const cx = CONFIG.cols / 2;
-        const cy = CONFIG.rows / 2;
-        score += 40 - Math.hypot(s.x - cx, s.y - cy);
-      } else if (this.human) {
-        score += Math.hypot(s.x - this.human.x, s.y - this.human.y);
-      }
-      if (score > bestScore) {
-        bestScore = score;
-        best = s;
+    const rand = this.rng;
+    const strict = CONFIG.minSpawnSeparation;
+    const pad = radius * 2 + 2;
+
+    // Human: try true center first, then a tight spiral
+    if (preferCenter) {
+      const cx = (CONFIG.cols / 2) | 0;
+      const cy = (CONFIG.rows / 2) | 0;
+      if (this.grid.footprintEmpty(cx, cy, radius)) return { x: cx, y: cy };
+      for (let ring = 1; ring <= 12; ring++) {
+        for (let dy = -ring; dy <= ring; dy++) {
+          for (let dx = -ring; dx <= ring; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+            const x = cx + dx;
+            const y = cy + dy;
+            if (!this.grid.footprintEmpty(x, y, radius)) continue;
+            if (!used.every((u) => Math.hypot(u.x - x, u.y - y) >= strict)) continue;
+            return { x, y };
+          }
+        }
       }
     }
-    return best;
+
+    const attempts = [
+      { minSep: strict, attempts: 200 },
+      { minSep: Math.max(pad, (strict * 0.65) | 0), attempts: 200 },
+      { minSep: pad, attempts: 240 },
+    ];
+    for (const phase of attempts) {
+      const s = this.grid.findSpawn(radius, rand, {
+        avoid: used,
+        minSep: phase.minSep,
+        preferCenter,
+        attempts: phase.attempts,
+      });
+      if (s) return s;
+    }
+    return (
+      this.grid.findSpawnExhaustive(radius, used, pad) ||
+      this.grid.findSpawnExhaustive(radius, used, radius + 1)
+    );
   }
 
   /** @param {typeof DIRS[keyof typeof DIRS]} dir */
@@ -152,7 +192,7 @@ export class Game {
 
   step() {
     this.tick++;
-    const now = performance.now();
+    const now = this.nowMs();
 
     // Respawn bots
     for (const p of this.players) {
@@ -200,8 +240,10 @@ export class Game {
       if (!this.grid.inBounds(nx, ny)) {
         if (p.graceTicks > 0 || (p.isHuman && this.humanEdgeForgiveLeft > 0)) {
           if (p.isHuman && p.graceTicks <= 0) this.humanEdgeForgiveLeft--;
-          p.dir = faceInward(p.x, p.y);
-          p.nextDir = p.dir;
+          // Never bounce straight back into your own trail
+          const safe = faceSafe(p, this.grid);
+          p.dir = safe;
+          p.nextDir = safe;
           continue;
         }
         this.kill(p, null, "edge");
@@ -377,7 +419,7 @@ export class Game {
       return;
     }
 
-    victim.respawnAt = performance.now() + CONFIG.respawnDelayMs + Math.random() * 400;
+    victim.respawnAt = this.nowMs() + CONFIG.respawnDelayMs + this.rng() * 400;
   }
 
   /** @param {Player} p */
@@ -432,7 +474,7 @@ export class Game {
   }
 
   elapsedMs() {
-    const end = this.endedAt || performance.now();
+    const end = this.endedAt || this.nowMs();
     return Math.max(0, end - this.startedAt);
   }
 }
@@ -465,11 +507,18 @@ function faceInward(x, y) {
   return dy >= 0 ? DIRS.DOWN : DIRS.UP;
 }
 
-function fallbackCenter(radius) {
-  return {
-    x: Math.max(radius + 2, Math.min(CONFIG.cols - radius - 3, (CONFIG.cols / 2) | 0)),
-    y: Math.max(radius + 2, Math.min(CONFIG.rows - radius - 3, (CONFIG.rows / 2) | 0)),
-  };
+/** Prefer inward, then any in-bounds step that is not own trail. */
+function faceSafe(p, grid) {
+  const preferred = faceInward(p.x, p.y);
+  const ordered = [preferred, ...DIR_LIST.filter((d) => d !== preferred)];
+  for (const d of ordered) {
+    const x = p.x + d.x;
+    const y = p.y + d.y;
+    if (!grid.inBounds(x, y)) continue;
+    if (p.hasTrailAt(x, y)) continue;
+    return d;
+  }
+  return preferred;
 }
 
 /** Prefer a heading that remains on owned cells. */
