@@ -801,33 +801,78 @@ body {
   z-index: 2;
 }
 
-.tip-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
-  background: rgba(10, 14, 20, 0.55);
-  padding: 20px;
+.howto-panel {
+  margin: 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #1a222d;
+  text-align: left;
 }
 
-.tip-overlay.hidden {
+.howto-panel summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 12px 14px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.howto-panel summary::-webkit-details-marker {
   display: none;
 }
 
-.tip-card {
-  width: min(420px, 100%);
-  background: #1c242e;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 22px 20px 18px;
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+.howto-panel summary::after {
+  content: "+";
+  float: right;
+  color: var(--ink-muted);
+  font-weight: 600;
 }
 
-.tip-card h2 {
-  margin: 0 0 8px;
-  font-family: var(--font-brand);
-  font-size: 1.45rem;
+.howto-panel[open] summary::after {
+  content: "–";
+}
+
+.howto-body {
+  padding: 0 14px 14px;
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.howto-body h3 {
+  margin: 12px 0 4px;
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.howto-body h3:first-child {
+  margin-top: 0;
+}
+
+.howto-body p {
+  margin: 0;
+}
+
+.lobby-tip {
+  margin: 0 0 14px;
+  min-height: 2.8em;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(88, 201, 133, 0.08);
+  border: 1px solid rgba(88, 201, 133, 0.22);
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.lobby-tip strong {
+  color: var(--accent);
+  font-weight: 700;
 }
 
 .inv-slot[title] {

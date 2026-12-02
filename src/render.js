@@ -19,14 +19,23 @@ export class Renderer {
     this.terrain = null;
     /** @type {CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D|null} */
     this.terrainCtx = null;
+    /** Static checker + vignette + grid — rebuilt only on resize */
+    /** @type {OffscreenCanvas|HTMLCanvasElement|null} */
+    this.baseTerrain = null;
+    /** @type {CanvasRenderingContext2D|OffscreenCanvasRenderingContext2D|null} */
+    this.baseCtx = null;
     this.terrainDirty = true;
     this._ownerCache = null;
+    /** Scratch list of dirty cell indices (reused) */
+    this._dirtyIdx = [];
     /** @type {Map<number, string>} */
     this._lipById = new Map();
+    this._lastViewerId = null;
   }
 
   resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Cap DPR — full 2x overdraw is a common mid-range laptop / phone killer
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     this.dpr = dpr;
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
@@ -44,20 +53,60 @@ export class Renderer {
     this.terrainDirty = true;
   }
 
+  _makeCanvas(w, h) {
+    if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    return c;
+  }
+
   ensureTerrain() {
     const w = Math.ceil(CONFIG.cols * this.cell);
     const h = Math.ceil(CONFIG.rows * this.cell);
     if (this.terrain && this.terrain.width === w && this.terrain.height === h) return;
-    if (typeof OffscreenCanvas !== "undefined") {
-      this.terrain = new OffscreenCanvas(w, h);
-    } else {
-      this.terrain = document.createElement("canvas");
-      this.terrain.width = w;
-      this.terrain.height = h;
-    }
+    this.terrain = this._makeCanvas(w, h);
     this.terrainCtx = this.terrain.getContext("2d", { alpha: false });
+    this.baseTerrain = this._makeCanvas(w, h);
+    this.baseCtx = this.baseTerrain.getContext("2d", { alpha: false });
     this._ownerCache = new Uint16Array(CONFIG.cols * CONFIG.rows);
+    this._paintBaseLayer();
     this.terrainDirty = true;
+  }
+
+  /** Checkerboard + soft vignette + sparse grid — static until resize. */
+  _paintBaseLayer() {
+    const ctx = this.baseCtx;
+    const cell = this.cell;
+    if (!ctx) return;
+    const aw = CONFIG.cols * cell;
+    const ah = CONFIG.rows * cell;
+    ctx.fillStyle = ARENA.empty;
+    ctx.fillRect(0, 0, aw, ah);
+    ctx.fillStyle = ARENA.emptyAlt;
+    for (let y = 0; y < CONFIG.rows; y++) {
+      for (let x = 0; x < CONFIG.cols; x++) {
+        if (((x + y) & 1) === 0) continue;
+        ctx.fillRect(x * cell, y * cell, cell, cell);
+      }
+    }
+    const grad = ctx.createRadialGradient(aw * 0.5, ah * 0.45, cell * 4, aw * 0.5, ah * 0.5, aw * 0.72);
+    grad.addColorStop(0, "rgba(255,255,255,0.05)");
+    grad.addColorStop(1, "rgba(30,40,52,0.08)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, aw, ah);
+    ctx.strokeStyle = ARENA.gridLine;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= CONFIG.cols; x += 2) {
+      ctx.moveTo(x * cell + 0.5, 0);
+      ctx.lineTo(x * cell + 0.5, ah);
+    }
+    for (let y = 0; y <= CONFIG.rows; y += 2) {
+      ctx.moveTo(0, y * cell + 0.5);
+      ctx.lineTo(aw, y * cell + 0.5);
+    }
+    ctx.stroke();
   }
 
   /**
@@ -80,6 +129,7 @@ export class Renderer {
   }
 
   /**
+   * Full terrain rebuild: stamp base layer, then paint all owned cells.
    * @param {import('./grid.js').Grid} grid
    * @param {Map<number, string>} colorById
    * @param {number|null} [viewerTerritoryId]
@@ -88,28 +138,13 @@ export class Renderer {
     this.ensureTerrain();
     const ctx = this.terrainCtx;
     const cell = this.cell;
-    if (!ctx) return;
+    if (!ctx || !this.baseTerrain) return;
     this._viewerTerritoryId = viewerTerritoryId;
+    this._lastViewerId = viewerTerritoryId;
 
     const aw = CONFIG.cols * cell;
     const ah = CONFIG.rows * cell;
-
-    ctx.fillStyle = ARENA.empty;
-    ctx.fillRect(0, 0, aw, ah);
-
-    ctx.fillStyle = ARENA.emptyAlt;
-    for (let y = 0; y < CONFIG.rows; y++) {
-      for (let x = 0; x < CONFIG.cols; x++) {
-        if (((x + y) & 1) === 0) continue;
-        ctx.fillRect(x * cell, y * cell, cell, cell);
-      }
-    }
-
-    const grad = ctx.createRadialGradient(aw * 0.5, ah * 0.45, cell * 4, aw * 0.5, ah * 0.5, aw * 0.72);
-    grad.addColorStop(0, "rgba(255,255,255,0.05)");
-    grad.addColorStop(1, "rgba(30,40,52,0.08)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, aw, ah);
+    ctx.drawImage(this.baseTerrain, 0, 0);
 
     for (let y = 0; y < CONFIG.rows; y++) {
       for (let x = 0; x < CONFIG.cols; x++) {
@@ -117,23 +152,14 @@ export class Renderer {
         if (!id) continue;
         const color = colorById.get(id);
         if (!color) continue;
-        const cloaked = viewerTerritoryId && grid.cloak[grid.idx(x, y)] === viewerTerritoryId && grid.owner[grid.idx(x, y)] !== id;
+        const idx = grid.idx(x, y);
+        const cloaked =
+          !!viewerTerritoryId &&
+          grid.cloak[idx] === viewerTerritoryId &&
+          grid.owner[idx] !== id;
         paintOwnedCell(ctx, x, y, cell, color, this._lipById.get(id) || darken(color, 0.22), cloaked);
       }
     }
-
-    ctx.strokeStyle = ARENA.gridLine;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 0; x <= CONFIG.cols; x += 2) {
-      ctx.moveTo(x * cell + 0.5, 0);
-      ctx.lineTo(x * cell + 0.5, ah);
-    }
-    for (let y = 0; y <= CONFIG.rows; y += 2) {
-      ctx.moveTo(0, y * cell + 0.5);
-      ctx.lineTo(aw, y * cell + 0.5);
-    }
-    ctx.stroke();
 
     if (this._ownerCache) {
       for (let i = 0; i < grid.owner.length; i++) {
@@ -144,31 +170,56 @@ export class Renderer {
   }
 
   /**
+   * Patch only dirty cells onto the cached terrain (or full rebuild if too many).
    * @param {import('./grid.js').Grid} grid
    * @param {Map<number, string>} colorById
    */
   syncTerrain(grid, colorById, viewerTerritoryId = null) {
-    if (!this.terrainCtx || !this._ownerCache || this.terrainDirty) {
+    if (!this.terrainCtx || !this._ownerCache || !this.baseTerrain || this.terrainDirty) {
       this.rebuildTerrain(grid, colorById, viewerTerritoryId);
-      this._lastViewerId = viewerTerritoryId;
       return;
     }
     if (this._lastViewerId !== viewerTerritoryId) {
       this.rebuildTerrain(grid, colorById, viewerTerritoryId);
-      this._lastViewerId = viewerTerritoryId;
       return;
     }
-    // Cheap dirty check: only rebuild when owner/cloak bytes changed
+
+    const dirty = this._dirtyIdx;
+    dirty.length = 0;
     const n = grid.owner.length;
-    let dirty = false;
+    const cache = this._ownerCache;
     for (let i = 0; i < n; i++) {
       const v = grid.owner[i] | (grid.cloak[i] << 8);
-      if (this._ownerCache[i] !== v) {
-        dirty = true;
-        break;
-      }
+      if (cache[i] !== v) dirty.push(i);
     }
-    if (dirty) this.rebuildTerrain(grid, colorById, viewerTerritoryId);
+    if (!dirty.length) return;
+
+    // Large claim loops: one full stamp is cheaper than thousands of patches
+    if (dirty.length > 220) {
+      this.rebuildTerrain(grid, colorById, viewerTerritoryId);
+      return;
+    }
+
+    const ctx = this.terrainCtx;
+    const cell = this.cell;
+    const cols = CONFIG.cols;
+    for (let d = 0; d < dirty.length; d++) {
+      const i = dirty[d];
+      const x = i % cols;
+      const y = (i / cols) | 0;
+      // Restore base checker tile, then re-paint ownership if any
+      ctx.drawImage(this.baseTerrain, x * cell, y * cell, cell, cell, x * cell, y * cell, cell, cell);
+      cache[i] = grid.owner[i] | (grid.cloak[i] << 8);
+      const id = grid.visibleOwner(x, y, viewerTerritoryId);
+      if (!id) continue;
+      const color = colorById.get(id);
+      if (!color) continue;
+      const cloaked =
+        !!viewerTerritoryId &&
+        grid.cloak[i] === viewerTerritoryId &&
+        grid.owner[i] !== id;
+      paintOwnedCell(ctx, x, y, cell, color, this._lipById.get(id) || darken(color, 0.22), cloaked);
+    }
   }
 
   /**
@@ -342,12 +393,11 @@ export class Renderer {
       const tipOffY = gliding ? p.drawY - p.y : 0;
       const sideA = { x: p.x - p.dir.y, y: p.y + p.dir.x };
       const sideB = { x: p.x + p.dir.y, y: p.y - p.dir.x };
+      // Static trail alpha — per-bead sin() was a measurable GC/CPU cost
+      const baseA = p.effectivelyInvisible ? 0.42 : 0.9;
       for (let t = 0; t < p.trail.length; t++) {
         const c = p.trail[t];
-        const pulse = effects.reduced
-          ? 0.9
-          : 0.78 + 0.22 * Math.sin((t + now * 0.01) * 0.35);
-        ctx.globalAlpha = p.effectivelyInvisible ? pulse * 0.5 : pulse;
+        ctx.globalAlpha = baseA;
         const isTip =
           gliding &&
           ((c.x === p.x && c.y === p.y) ||
@@ -776,21 +826,13 @@ export class Renderer {
 function paintOwnedCell(ctx, x, y, cell, fill, lip, cloaked = false) {
   const px = x * cell;
   const py = y * cell;
-  // Soft depth under the tile
-  ctx.fillStyle = ARENA.shadow || "rgba(18, 26, 36, 0.16)";
-  ctx.fillRect(px + 1.5, py + 2, cell + 0.5, cell + 0.5);
+  // Lean tile paint — skip multi-pass shadow/highlight (was 6+ fillRects/cell)
   ctx.fillStyle = fill;
   ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
-  const lipW = Math.max(2, cell * 0.16);
+  const lipW = Math.max(2, cell * 0.14);
   ctx.fillStyle = lip;
   ctx.fillRect(px, py + cell - lipW, cell + 0.5, lipW);
   ctx.fillRect(px + cell - lipW, py, lipW, cell + 0.5);
-  // Top-left highlight for carved-tile feel
-  ctx.fillStyle = "rgba(255,255,255,0.2)";
-  ctx.fillRect(px, py, cell + 0.5, Math.max(1.5, cell * 0.12));
-  ctx.fillRect(px, py, Math.max(1.2, cell * 0.09), cell + 0.5);
-  ctx.fillStyle = "rgba(0,0,0,0.08)";
-  ctx.fillRect(px + cell * 0.55, py + cell * 0.55, cell * 0.45, cell * 0.45);
   if (cloaked) {
     ctx.strokeStyle = "rgba(181, 155, 255, 0.85)";
     ctx.lineWidth = Math.max(1.5, cell * 0.1);

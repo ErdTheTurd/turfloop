@@ -76,6 +76,11 @@
         </div>
         <p class="coin-line">Coins: <strong id="coin-count">0</strong></p>
         <p class="online-line" id="online-line">Online: <strong id="online-count">…</strong> · <span id="net-status">Connecting…</span></p>
+        <details class="howto-panel" id="howto-panel">
+          <summary>How to play</summary>
+          <div class="howto-body" id="howto-body"></div>
+        </details>
+        <p class="lobby-tip" id="lobby-tip" aria-live="polite"></p>
         <ul class="how">
           <li>Hold Space (or BOOST) for a fast, wide trail — claims stay thin.</li>
           <li>Pick up power-ups and activate them with 1–5 (or tap slots).</li>
@@ -115,16 +120,6 @@
       </section>
     </div>
 
-    <div id="tip-overlay" class="tip-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
-      <div class="tip-card">
-        <p class="eyebrow">Tip</p>
-        <h2 id="tip-title">How to play</h2>
-        <p id="tip-body" class="tagline"></p>
-        <div class="actions">
-          <button type="button" id="btn-tip-ok" class="btn btn-primary">Got it</button>
-        </div>
-      </div>
-    </div>
   </div>
 
   <script type="module" src="src/main.js"></script>

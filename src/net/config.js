@@ -6,18 +6,23 @@ export const SUPABASE_ANON_KEY = "sb_publishable_CLr8K1b9RJwGGDkqMtnQYg__fYYarZa
 export const CHANNEL_PREFIX = "turfloop:";
 
 export const NET = {
-  /** Soft cap on humans per room */
-  maxHumans: 10,
+  /** Soft cap on humans per room (shared project — keep modest) */
+  maxHumans: 12,
   /** Humans + bots target fill; bots shrink as humans join */
   targetPopulation: 6,
   /** Try rooms 1..roomSlots for the selected mode */
   roomSlots: 8,
-  /** Snapshot broadcast cadence (ms) — keep modest for Realtime limits */
-  snapshotMs: 320,
+  /**
+   * Snapshot broadcast cadence. Cap is ~15–20 Hz project-wide etiquette;
+   * we stay lower (~10 Hz) because the Realtime quota is shared by 4 games.
+   */
+  snapshotMs: 100,
   /** Full grid RLE at least this often even if deltas are small */
-  fullGridMs: 2400,
-  /** Input re-send heartbeat */
-  inputHeartbeatMs: 500,
+  fullGridMs: 4000,
+  /** Input send rate cap (batched latest state — never per-frame) */
+  inputMs: 66, // ~15 Hz
+  /** Re-send last input while held so host doesn't miss sticky boost */
+  inputHeartbeatMs: 280,
   /** Give up joining and fall back to solo */
   joinTimeoutMs: 4500,
   /** Host silence before clients skip that peer and elect a successor */

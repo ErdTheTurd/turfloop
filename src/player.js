@@ -187,6 +187,12 @@ export class Player {
       return;
     }
     this._visQueue.push({ x: toX, y: toY, ms });
+    // Keep remotes from stacking a long backlog (jitter recovery)
+    if (this._visQueue.length > 4) {
+      const last = this._visQueue[this._visQueue.length - 1];
+      this._visQueue.length = 0;
+      this._visQueue.push(last);
+    }
   }
 
   /**

@@ -32,6 +32,8 @@ export class MultiplayerSession {
     this._silentHosts = new Set();
     this._snapTimer = 0;
     this._inputTimer = 0;
+    this._inputSendAcc = 0;
+    this._inputDirty = false;
     this._lastHostBeat = 0;
     this._lastSnapTick = -1;
     this._lastSnapTickAt = 0;
@@ -40,6 +42,7 @@ export class MultiplayerSession {
     this._lastInput = null;
     this._scratch = { prevOwner: this._prevOwner };
     this._status = "idle";
+    this._gotLiveSnap = false;
   }
 
   setStatus(s) {
@@ -170,8 +173,9 @@ export class MultiplayerSession {
           !this.game.human.isBot,
         2800
       );
-      if (!got) {
-        // Become host if nobody else is broadcasting a seat for us
+      // Only take over if the room is truly silent — a live host sending snaps
+      // must not be usurped just because our seat failed to appear.
+      if (!got && !this._gotLiveSnap) {
         this.isHost = true;
         this.hostId = this.peerId;
         this._bootstrapAsHost();
@@ -367,8 +371,9 @@ export class MultiplayerSession {
 
   _onHello(payload) {
     if (!this.isHost || !payload?.peerId) return;
-    // Ensure seat exists before the forced snap (fixes joiner missing from first frames)
+    // Cap humans; prefer presence-backed ids when available
     if (!this.peers.has(payload.peerId)) {
+      if (this.peers.size >= NET.maxHumans) return;
       this.peers.set(payload.peerId, {
         peerId: payload.peerId,
         nick: String(payload.nick || "Player").slice(0, 12),
@@ -401,6 +406,7 @@ export class MultiplayerSession {
   _onSnap(payload) {
     if (!payload) return;
     const now = Date.now();
+    this._gotLiveSnap = true;
     // Live snaps prove the sender is a real host — but only if the sim tick advances
     if (typeof payload.t === "number") {
       if (payload.t !== this._lastSnapTick) {
@@ -427,8 +433,7 @@ export class MultiplayerSession {
     applySnapshot(this.game, payload, this.peerId, this._scratch);
     this.game.running = !this.game.over;
     this.game.multiplayer = true;
-    this.game.effects.terrainDirty = true;
-    this.game._terrainDirty = true;
+    // Owner deltas are patched by Renderer.syncTerrain — do NOT force full rebuild
     this.hooks.onStatus?.("client");
   }
 
@@ -448,12 +453,13 @@ export class MultiplayerSession {
     for (const p of this.game.players) {
       if (!p.netPeerId) continue;
       snap.self[p.netPeerId] = {
-        x: p.x,
-        y: p.y,
+        x: p.x | 0,
+        y: p.y | 0,
         dir: p.dir.name,
-        tr: undefined,
         inv: p.inventory.slice(),
-        invisT: p.invisTicks,
+        invisT: p.invisTicks | 0,
+        heliF: p.heliFuel | 0,
+        heliCd: p.heliCooldown | 0,
         cloak: p.effectivelyInvisible ? rleCloakFor(this.game, p.territoryId) : null,
       };
     }
@@ -462,33 +468,60 @@ export class MultiplayerSession {
   }
 
   /**
-   * Local input → host (or apply directly if host).
-   * @param {{dir?: string, boost?: boolean, slot?: number, heli?: boolean, place?: string, tp?: number[]}} input
+   * Local input → batched send (≤ ~15 Hz). Host applies immediately.
+   * @param {{dir?: string, boost?: boolean, slot?: number, heli?: boolean, place?: string, placeAt?: number[], tp?: number[]}} input
    */
   sendInput(input) {
-    this._lastInput = { ...input, peerId: this.peerId, at: Date.now() };
+    const next = { ...(this._lastInput || {}), ...input, peerId: this.peerId, at: Date.now() };
+    // Quantize place/tp cells
+    if (Array.isArray(next.placeAt)) next.placeAt = [next.placeAt[0] | 0, next.placeAt[1] | 0];
+    if (Array.isArray(next.tp)) next.tp = [next.tp[0] | 0, next.tp[1] | 0];
+    this._lastInput = next;
     if (this.isHost) {
       this._onInput(this._lastInput);
+      // Clear one-shot intents so they aren't re-applied on heartbeat
+      delete this._lastInput.slot;
+      delete this._lastInput.heli;
+      delete this._lastInput.place;
+      delete this._lastInput.placeAt;
+      delete this._lastInput.tp;
       return;
     }
-    this.channel?.send({ type: "broadcast", event: "input", payload: this._lastInput });
+    this._inputDirty = true;
   }
 
-  /** Per-frame pump from main loop. */
+  _flushInput() {
+    if (!this._lastInput || !this.channel) return;
+    this.channel.send({ type: "broadcast", event: "input", payload: this._lastInput });
+    this._inputDirty = false;
+    this._inputTimer = 0;
+    // Clear one-shots after send
+    delete this._lastInput.slot;
+    delete this._lastInput.heli;
+    delete this._lastInput.place;
+    delete this._lastInput.placeAt;
+    delete this._lastInput.tp;
+  }
+
+  /** Per-frame pump from main loop — snaps/inputs are timer-batched, never per-frame sends. */
   update(dt) {
     if (!this.active) return;
     if (this.isHost) {
-      // Host already runs game.update from main; just broadcast
       this._snapTimer += dt;
       if (this._snapTimer >= NET.snapshotMs) {
         this._snapTimer = 0;
         this._sendSnap(false);
       }
-      if (Date.now() % 2000 < dt) this._broadcastHost();
+      if (Date.now() % 2500 < dt) this._broadcastHost();
     } else {
+      // Batched input out
+      this._inputSendAcc += dt;
+      if (this._inputDirty && this._inputSendAcc >= NET.inputMs) {
+        this._inputSendAcc = 0;
+        this._flushInput();
+      }
       // Client: detect host silence → claim host
       if (Date.now() - this._lastHostBeat > NET.hostTimeoutMs) {
-        // Mark the silent host so presence order can't re-elect a zombie forever
         if (this.hostId && this.hostId !== this.peerId) {
           this._silentHosts.add(this.hostId);
         }
@@ -509,12 +542,14 @@ export class MultiplayerSession {
           this._sendSnap(true);
           this.hooks.onHostChange?.(true);
           this._lastHostBeat = Date.now();
+        } else {
+          // Give elected successor a full timeout before judging it silent
+          this._lastHostBeat = Date.now();
         }
       }
       this._inputTimer += dt;
       if (this._inputTimer >= NET.inputHeartbeatMs && this._lastInput) {
-        this._inputTimer = 0;
-        this.channel?.send({ type: "broadcast", event: "input", payload: this._lastInput });
+        this._flushInput();
       }
     }
   }
