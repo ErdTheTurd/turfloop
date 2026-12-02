@@ -130,26 +130,26 @@ export function botAggression(tick) {
   return Math.min(1, t / CONFIG.botRampTicks);
 }
 
-/** Cosmetics — local coins only, no payments. */
+/** Cosmetics — local play coins only (no real-money path in UI). */
 export const SHOP_ITEMS = [
   { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48", desc: "Default green head." },
-  { id: "head_gold", kind: "head", name: "Gilded", cost: 40, preview: "#c9a227", desc: "Warm gold head tint." },
-  { id: "head_ice", kind: "head", name: "Ice", cost: 55, preview: "#7ec8e3", desc: "Cool icy head tint." },
+  { id: "head_gold", kind: "head", name: "Gilded", cost: 35, preview: "#c9a227", desc: "Warm gold head tint." },
+  { id: "head_ice", kind: "head", name: "Ice", cost: 48, preview: "#7ec8e3", desc: "Cool icy head tint." },
   { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6ed49a", desc: "Default trail color." },
-  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 70, preview: "#7dffb2", desc: "Bright neon trail." },
-  { id: "trail_ember", kind: "trail", name: "Ember", cost: 70, preview: "#ff9a6b", desc: "Warm ember trail." },
+  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 60, preview: "#7dffb2", desc: "Bright neon trail." },
+  { id: "trail_ember", kind: "trail", name: "Ember", cost: 60, preview: "#ff9a6b", desc: "Warm ember trail." },
 ];
 
 /**
  * Consumable gear packs (add to stash, deploy in-round).
- * Costs kept modest so grinding isn't pay-to-win vs skill.
+ * Cheap pieces land in a couple rounds; helicopter stays a longer goal.
  */
 export const GEAR_ITEMS = [
-  { id: "sentry", kind: "gear", name: "Sentry", cost: 22, desc: "On your land. Zaps 1 head in 2 cells. Breaks after 3." },
-  { id: "turret", kind: "gear", name: "Turret kit", cost: 40, desc: "Place on land — permanent, deadly, capturable by loops." },
-  { id: "wall", kind: "gear", name: "Wall segment", cost: 14, desc: "Short border barrier enemies must go around." },
-  { id: "mine", kind: "gear", name: "Mine", cost: 18, desc: "Invisible to others. Freezes first touch ~3s." },
-  { id: "scout", kind: "gear", name: "Scout drone", cost: 26, desc: "Briefly reveals cloaked foes near your land." },
+  { id: "wall", kind: "gear", name: "Wall segment", cost: 12, desc: "Short border barrier enemies must go around." },
+  { id: "mine", kind: "gear", name: "Mine", cost: 16, desc: "Invisible to others. Freezes first touch ~3s." },
+  { id: "sentry", kind: "gear", name: "Sentry", cost: 20, desc: "On your land. Zaps 1 head in 2 cells. Breaks after 3." },
+  { id: "scout", kind: "gear", name: "Scout drone", cost: 24, desc: "Briefly reveals cloaked foes near your land." },
+  { id: "turret", kind: "gear", name: "Turret kit", cost: 35, desc: "Place on land — permanent, deadly, capturable by loops." },
 ];
 
 /** Permanent / tiered upgrades. */
@@ -159,23 +159,15 @@ export const UPGRADE_ITEMS = [
     kind: "upgrade",
     name: "Mine Detector",
     maxTier: 3,
-    costs: [35, 55, 80],
+    costs: [30, 48, 72],
     desc: "Faintly shows enemy mines when close. Each tier: more range.",
-  },
-  {
-    id: "helicopter",
-    kind: "upgrade",
-    name: "Helicopter",
-    maxTier: 1,
-    costs: [160],
-    desc: "Press H to fly: no trail, no claim, limited fuel. Drop anywhere.",
   },
   {
     id: "rally_flag",
     kind: "upgrade",
     name: "Rally Flag",
     maxTier: 1,
-    costs: [70],
+    costs: [60],
     desc: "Respawn / start with a bigger territory patch.",
   },
   {
@@ -183,8 +175,16 @@ export const UPGRADE_ITEMS = [
     kind: "upgrade",
     name: "Loadout slots",
     maxTier: 3,
-    costs: [40, 65, 95],
+    costs: [35, 55, 85],
     desc: "Start rounds already holding power-ups (1–3 slots).",
+  },
+  {
+    id: "helicopter",
+    kind: "upgrade",
+    name: "Helicopter",
+    maxTier: 1,
+    costs: [180],
+    desc: "Press H to fly: no trail, no claim, limited fuel. Drop anywhere.",
   },
 ];
 

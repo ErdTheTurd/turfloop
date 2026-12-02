@@ -225,10 +225,59 @@ export function applyLoadoutToInventory(player) {
   return chosen.length;
 }
 
-/** Coins earned from a finished round. */
-export function coinsForRound({ peakPct, kills, secs, victory }) {
-  const base = 4 + Math.floor(peakPct * 0.35) + kills * 2 + Math.min(12, (secs / 20) | 0);
-  return victory ? base + 15 : base;
+/**
+ * Play-only coin award from a finished round (localStorage only — never server).
+ * Formula parts are returned for the end-of-round breakdown UI.
+ *
+ *   play      = 5 (participation)
+ *   land      = floor(peakOwnership% × 0.4)
+ *   cuts      = knockouts × 3
+ *   time      = min(14, floor(seconds / 18))
+ *   place     = 1st→12, 2nd→8, 3rd→5, else→2 (if ranked)
+ *   victory   = +18 when the round ends in victory
+ *
+ * @param {{ peakPct?: number, kills?: number, secs?: number, victory?: boolean, place?: number }} args
+ * @returns {{ total: number, parts: { play: number, land: number, cuts: number, time: number, place: number, victory: number } }}
+ */
+export function coinsForRound({
+  peakPct = 0,
+  kills = 0,
+  secs = 0,
+  victory = false,
+  place = 0,
+} = {}) {
+  const play = 5;
+  const land = Math.max(0, Math.floor(Number(peakPct) * 0.4));
+  const cuts = Math.max(0, (kills | 0) * 3);
+  const time = Math.min(14, Math.max(0, Math.floor(Number(secs) / 18)));
+  const p = place | 0;
+  let placeBonus = 0;
+  if (p === 1) placeBonus = 12;
+  else if (p === 2) placeBonus = 8;
+  else if (p === 3) placeBonus = 5;
+  else if (p >= 4) placeBonus = 2;
+  const victoryBonus = victory ? 18 : 0;
+  const total = play + land + cuts + time + placeBonus + victoryBonus;
+  return {
+    total,
+    parts: {
+      play,
+      land,
+      cuts,
+      time,
+      place: placeBonus,
+      victory: victoryBonus,
+    },
+  };
+}
+
+/**
+ * Reserved hook for a future optional real-money path.
+ * Intentionally unused — the shop UI never calls this.
+ * @param {string} [_sku]
+ */
+export function realMoneyPurchaseHook(_sku) {
+  return { ok: false, reason: "disabled" };
 }
 
 export function cosmeticColors(equipped = loadEquipped()) {

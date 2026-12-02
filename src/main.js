@@ -5,6 +5,7 @@ import {
   GEAR_ITEMS,
   UPGRADE_ITEMS,
   LOADOUT_POWER_CHOICES,
+  prefersReducedMotion,
 } from "./config.js";
 import { Game } from "./game.js";
 import { Renderer } from "./render.js";
@@ -53,6 +54,7 @@ const btnAgain = document.getElementById("btn-again");
 const btnMenu = document.getElementById("btn-menu");
 const btnShop = document.getElementById("btn-shop");
 const btnShopBack = document.getElementById("btn-shop-back");
+const btnOverShop = document.getElementById("btn-over-shop");
 const overTitle = document.getElementById("over-title");
 const overSub = document.getElementById("over-sub");
 const overStats = document.getElementById("over-stats");
@@ -64,6 +66,7 @@ const coinCountEl = document.getElementById("coin-count");
 const shopCoinsEl = document.getElementById("shop-coins");
 const shopListEl = document.getElementById("shop-list");
 const overCoinsEl = document.getElementById("over-coins");
+const coinBreakdownEl = document.getElementById("coin-breakdown");
 const howtoBody = document.getElementById("howto-body");
 const lobbyTipEl = document.getElementById("lobby-tip");
 const onlineCountEl = document.getElementById("online-count");
@@ -78,10 +81,15 @@ let mpActive = false;
 
 let selectedMode = loadMode();
 let shopTab = "cosmetics";
+/** @type {"title" | "over"} */
+let shopReturn = "title";
 let raf = 0;
 let last = 0;
 let hintTimer = 0;
 let showingOver = false;
+/** Prevent double-awarding if showOver is re-entered after visiting shop. */
+let overCoinsAwarded = false;
+let coinCountRaf = 0;
 let lbCollapsed = loadLbCollapsed();
 let lobbyTipIndex = 0;
 let lobbyTipTimer = 0;
@@ -217,6 +225,8 @@ function applyCosmetics(skin) {
 
 function showTitle() {
   showingOver = false;
+  overCoinsAwarded = false;
+  cancelCoinCountUp();
   overlay?.classList.remove("hidden");
   screenTitle?.classList.remove("hidden");
   screenOver?.classList.add("hidden");
@@ -234,6 +244,75 @@ function showTitle() {
   updateNetStatus();
   fillHowtoPanel();
   showLobbyTip(true);
+}
+
+function reopenOverScreen() {
+  overlay?.classList.remove("hidden");
+  screenTitle?.classList.add("hidden");
+  screenShop?.classList.add("hidden");
+  screenOver?.classList.remove("hidden");
+  showingOver = true;
+}
+
+function cancelCoinCountUp() {
+  if (coinCountRaf) {
+    cancelAnimationFrame(coinCountRaf);
+    coinCountRaf = 0;
+  }
+}
+
+/**
+ * Satisfying count-up for the end-of-round total. Snaps instantly when reduced motion is on.
+ * @param {HTMLElement | null} el
+ * @param {number} target
+ */
+function animateCoinCountUp(el, target) {
+  cancelCoinCountUp();
+  if (!el) return;
+  const goal = Math.max(0, target | 0);
+  if (prefersReducedMotion() || goal === 0) {
+    el.textContent = `+${goal}`;
+    return;
+  }
+  const start = performance.now();
+  const dur = Math.min(1100, 420 + goal * 16);
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / dur);
+    const eased = 1 - (1 - t) ** 3;
+    el.textContent = `+${Math.round(goal * eased)}`;
+    if (t < 1) coinCountRaf = requestAnimationFrame(step);
+    else {
+      el.textContent = `+${goal}`;
+      coinCountRaf = 0;
+    }
+  };
+  coinCountRaf = requestAnimationFrame(step);
+}
+
+function humanPlacement() {
+  const rows = game.leaderboard();
+  const idx = rows.findIndex((r) => r.you);
+  return idx >= 0 ? idx + 1 : 0;
+}
+
+function renderCoinBreakdown(parts) {
+  if (!coinBreakdownEl) return;
+  /** @type {[string, number][]} */
+  const rows = [
+    ["Played", parts.play],
+    ["Land claimed", parts.land],
+    ["Knockouts", parts.cuts],
+    ["Time survived", parts.time],
+    ["Placement", parts.place],
+  ];
+  if (parts.victory) rows.push(["Victory", parts.victory]);
+  coinBreakdownEl.innerHTML = rows
+    .filter(([, n]) => n > 0)
+    .map(
+      ([label, n]) =>
+        `<li><span>${escapeHtml(label)}</span><span>+${n}</span></li>`
+    )
+    .join("");
 }
 
 function setNetStatus(text) {
@@ -260,19 +339,37 @@ function refreshPaletteSparse() {
   }
 }
 
-function showShop() {
+/**
+ * Shop is menu-only — never opened while the sim is running.
+ * @param {"title" | "over"} [from]
+ */
+function showShop(from = "title") {
+  if (game.running) return;
+  shopReturn = from === "over" ? "over" : "title";
+  cancelCoinCountUp();
   overlay?.classList.remove("hidden");
   screenTitle?.classList.add("hidden");
   screenOver?.classList.add("hidden");
   screenShop?.classList.remove("hidden");
+  hud?.classList.add("hidden");
+  input.setEnabled(false);
   renderShop();
   refreshCoinsUI();
+  btnShopBack?.focus();
+}
+
+function closeShop() {
+  if (shopReturn === "over" && showingOver) reopenOverScreen();
+  else showTitle();
 }
 
 function renderShop() {
   if (!shopListEl) return;
+  const coins = loadCoins();
   document.querySelectorAll(".shop-tab").forEach((t) => {
-    t.classList.toggle("is-active", t.getAttribute("data-tab") === shopTab);
+    const on = t.getAttribute("data-tab") === shopTab;
+    t.classList.toggle("is-active", on);
+    t.setAttribute("aria-selected", on ? "true" : "false");
   });
   const gearIcons = { sentry: "⬡", turret: "◎", wall: "▬", mine: "✦", scout: "⌁" };
   const upgradeIcons = { mine_detector: "⌁", helicopter: "✈", rally_flag: "⚑", loadout_slots: "▣" };
@@ -282,29 +379,41 @@ function renderShop() {
     shopListEl.innerHTML = SHOP_ITEMS.map((item) => {
       const have = owned.has(item.id);
       const equipped = eq.head === item.id || eq.trail === item.id;
-      return `<div class="shop-item">
+      const canBuy = have || item.cost <= coins;
+      const status = equipped ? "Equipped" : have ? "Owned" : item.cost ? `${item.cost} coins` : "Free";
+      const action = equipped ? "Equipped" : have ? "Equip" : "Buy";
+      const locked = !have && item.cost > coins;
+      return `<div class="shop-item${have ? " is-owned" : ""}${equipped ? " is-equipped" : ""}${locked ? " is-locked" : ""}" data-item="${item.id}" role="listitem">
         <span class="shop-swatch" style="background:${item.preview}" title="${escapeHtml(item.name)}"></span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
-          <span>${item.kind} · ${item.cost ? item.cost + " coins" : "Free"}</span>
+          <div class="shop-meta-row">
+            <span class="shop-price">${item.cost ? `${item.cost} coins` : "Free"}</span>
+            <span class="shop-status">${escapeHtml(status)}</span>
+          </div>
           <span class="shop-desc">${escapeHtml(item.desc || "")}</span>
         </div>
-        <button type="button" class="btn btn-ghost shop-action" data-kind="cosmetic" data-id="${item.id}" data-have="${have ? 1 : 0}">
-          ${equipped ? "Equipped" : have ? "Equip" : "Buy"}
+        <button type="button" class="btn btn-ghost shop-action" data-kind="cosmetic" data-id="${item.id}" data-have="${have ? 1 : 0}" ${equipped ? "disabled" : ""} ${locked ? 'disabled aria-disabled="true"' : ""} ${!canBuy && !have ? "disabled" : ""}>
+          ${action}
         </button>
       </div>`;
     }).join("");
   } else if (shopTab === "gear") {
     const stash = loadGearStash();
     shopListEl.innerHTML = GEAR_ITEMS.map((item) => {
-      return `<div class="shop-item">
+      const owned = stash[item.id] || 0;
+      const locked = item.cost > coins;
+      return `<div class="shop-item${owned ? " is-owned" : ""}${locked ? " is-locked" : ""}" data-item="${item.id}" role="listitem">
         <span class="shop-swatch shop-icon" title="${escapeHtml(item.name)}">${gearIcons[item.id] || "?"}</span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
-          <span>${item.cost} coins · owned ${stash[item.id] || 0}</span>
+          <div class="shop-meta-row">
+            <span class="shop-price">${item.cost} coins</span>
+            <span class="shop-status">Owned ×${owned}</span>
+          </div>
           <span class="shop-desc">${escapeHtml(item.desc)}</span>
         </div>
-        <button type="button" class="btn btn-ghost shop-action" data-kind="gear" data-id="${item.id}">Buy</button>
+        <button type="button" class="btn btn-ghost shop-action" data-kind="gear" data-id="${item.id}" ${locked ? 'disabled aria-disabled="true"' : ""}>Buy</button>
       </div>`;
     }).join("");
   } else if (shopTab === "upgrades") {
@@ -313,14 +422,18 @@ function renderShop() {
       const tier = ups[/** @type {keyof typeof ups} */ (item.id)] || 0;
       const maxed = tier >= item.maxTier;
       const cost = maxed ? 0 : item.costs[tier];
-      return `<div class="shop-item">
+      const locked = !maxed && cost > coins;
+      return `<div class="shop-item${tier ? " is-owned" : ""}${maxed ? " is-equipped" : ""}${locked ? " is-locked" : ""}" data-item="${item.id}" role="listitem">
         <span class="shop-swatch shop-icon" title="${escapeHtml(item.name)}">${upgradeIcons[item.id] || "▲"}</span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
-          <span>Tier ${tier}/${item.maxTier}${maxed ? "" : ` · ${cost} coins`}</span>
+          <div class="shop-meta-row">
+            <span class="shop-price">${maxed ? "Maxed" : `${cost} coins`}</span>
+            <span class="shop-status">Level ${tier}/${item.maxTier}</span>
+          </div>
           <span class="shop-desc">${escapeHtml(item.desc)}</span>
         </div>
-        <button type="button" class="btn btn-ghost shop-action" data-kind="upgrade" data-id="${item.id}" ${maxed ? "disabled" : ""}>
+        <button type="button" class="btn btn-ghost shop-action" data-kind="upgrade" data-id="${item.id}" ${maxed || locked ? 'disabled aria-disabled="true"' : ""}>
           ${maxed ? "Max" : "Upgrade"}
         </button>
       </div>`;
@@ -337,10 +450,14 @@ function renderShop() {
       LOADOUT_POWER_CHOICES.map((id) => {
         const def = POWERUP_DEFS[id];
         const on = loadout.includes(id);
-        return `<div class="shop-item">
+        return `<div class="shop-item${on ? " is-equipped" : ""}" data-item="${id}" role="listitem">
           <span class="shop-swatch shop-icon" style="background:${def?.color || "#444"}" title="${escapeHtml(def?.label || id)}">${def?.icon || "?"}</span>
           <div class="shop-meta">
             <strong>${escapeHtml(def?.label || id)}</strong>
+            <div class="shop-meta-row">
+              <span class="shop-price">Loadout</span>
+              <span class="shop-status">${on ? "Selected" : "Available"}</span>
+            </div>
             <span class="shop-desc">${escapeHtml(def?.desc || "")}</span>
           </div>
           <button type="button" class="btn btn-ghost shop-action" data-kind="loadout" data-id="${id}" data-on="${on ? 1 : 0}">
@@ -349,6 +466,15 @@ function renderShop() {
         </div>`;
       }).join("");
   }
+}
+
+function flashShopPurchase(id) {
+  const card = shopListEl?.querySelector(`[data-item="${CSS.escape(id)}"]`);
+  if (!(card instanceof HTMLElement)) return;
+  card.classList.remove("is-purchased");
+  // Force reflow so the animation can replay.
+  void card.offsetWidth;
+  card.classList.add("is-purchased");
 }
 
 function refreshPalette(opts = {}) {
@@ -378,6 +504,8 @@ function enterArena() {
   hud?.classList.remove("hidden");
   input.setEnabled(true);
   showingOver = false;
+  overCoinsAwarded = false;
+  cancelCoinCountUp();
 
   renderer.resize();
   renderer.terrainDirty = true;
@@ -486,6 +614,7 @@ function showOver() {
   if (showingOver) return;
   showingOver = true;
   input.setEnabled(false);
+  hud?.classList.add("hidden");
   overlay?.classList.remove("hidden");
   screenTitle?.classList.add("hidden");
   screenShop?.classList.add("hidden");
@@ -499,10 +628,24 @@ function showOver() {
   const peak = game.humanPeakPct.toFixed(1);
   const kills = game.human?.kills ?? 0;
   const secs = Math.round(game.elapsedMs() / 1000);
-  const earned = coinsForRound({ peakPct: game.humanPeakPct, kills, secs, victory });
-  addCoins(earned);
-  game.coinsEarned = earned;
-  if (overCoinsEl) overCoinsEl.textContent = `+${earned}`;
+  const place = humanPlacement();
+
+  if (!overCoinsAwarded) {
+    const award = coinsForRound({
+      peakPct: game.humanPeakPct,
+      kills,
+      secs,
+      victory,
+      place,
+    });
+    addCoins(award.total);
+    game.coinsEarned = award.total;
+    overCoinsAwarded = true;
+    renderCoinBreakdown(award.parts);
+    animateCoinCountUp(overCoinsEl, award.total);
+  } else if (overCoinsEl) {
+    overCoinsEl.textContent = `+${game.coinsEarned | 0}`;
+  }
   refreshCoinsUI();
 
   if (overStats) {
@@ -510,6 +653,7 @@ function showOver() {
       <div class="stat"><span class="label">Owned</span><span class="value">${pct}%</span></div>
       <div class="stat"><span class="label">Peak</span><span class="value">${peak}%</span></div>
       <div class="stat"><span class="label">Cuts</span><span class="value">${kills}</span></div>
+      <div class="stat"><span class="label">Place</span><span class="value">${place || "—"}</span></div>
       <div class="stat"><span class="label">Time</span><span class="value">${secs}s</span></div>
     `;
   }
@@ -777,19 +921,25 @@ inventoryEl?.addEventListener("click", (e) => {
 });
 
 shopListEl?.addEventListener("click", (e) => {
+  if (game.running) return;
   const btn = e.target instanceof HTMLElement ? e.target.closest(".shop-action") : null;
-  if (!btn || btn.hasAttribute("disabled")) return;
+  if (!btn || btn.hasAttribute("disabled") || btn.getAttribute("aria-disabled") === "true") return;
   const id = btn.getAttribute("data-id");
   const kind = btn.getAttribute("data-kind");
   if (!id) return;
+  let purchased = false;
   if (kind === "cosmetic") {
     const have = btn.getAttribute("data-have") === "1";
     if (have) equipItem(id);
-    else buyItem(id);
+    else {
+      const res = buyItem(id);
+      purchased = !!res.ok;
+      if (res.ok) equipItem(id);
+    }
   } else if (kind === "gear") {
-    buyGear(id);
+    purchased = !!buyGear(id).ok;
   } else if (kind === "upgrade") {
-    buyUpgrade(id);
+    purchased = !!buyUpgrade(id).ok;
   } else if (kind === "loadout") {
     const slots = loadoutSlotCount();
     let loadout = loadLoadout();
@@ -799,6 +949,7 @@ shopListEl?.addEventListener("click", (e) => {
   }
   renderShop();
   refreshCoinsUI();
+  if (purchased) flashShopPurchase(id);
 });
 
 document.querySelectorAll(".shop-tab").forEach((btn) => {
@@ -827,10 +978,21 @@ document.querySelectorAll(".mode-btn").forEach((btn) => {
 btnPlay?.addEventListener("click", () => play());
 btnAgain?.addEventListener("click", () => play());
 btnMenu?.addEventListener("click", () => showTitle());
-btnShop?.addEventListener("click", () => showShop());
-btnShopBack?.addEventListener("click", () => showTitle());
+btnShop?.addEventListener("click", () => showShop("title"));
+btnOverShop?.addEventListener("click", () => {
+  showingOver = true;
+  showShop("over");
+});
+btnShopBack?.addEventListener("click", () => closeShop());
 nickInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") play();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!screenShop || screenShop.classList.contains("hidden")) return;
+  e.preventDefault();
+  closeShop();
 });
 
 window.addEventListener("resize", onResize);
