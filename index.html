@@ -25,13 +25,7 @@
     <div id="hud" class="hidden" aria-live="polite">
       <div class="hud-top">
         <div class="brand-mark" aria-label="Loopr">
-          <span class="brand-mark-text">L</span>
-          <svg class="brand-mark-o" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
-            <circle fill="currentColor" cx="14" cy="14" r="12"/>
-            <circle fill="#2a2620" cx="14" cy="14" r="5.5"/>
-            <circle fill="#2f9e62" cx="14" cy="14" r="4.5"/>
-          </svg>
-          <span class="brand-mark-text">opr</span>
+          <span class="brand-mark-text">L<span class="brand-mark-o-wrap"><span class="brand-mark-o-fill" aria-hidden="true"></span><span class="brand-mark-o-letter">o</span></span>opr</span>
         </div>
         <div class="hud-right">
           <canvas id="minimap" width="132" height="132" aria-label="Minimap"></canvas>
@@ -76,15 +70,7 @@
       <section id="screen-title" class="lobby" aria-label="Loopr lobby">
         <div class="lobby-top">
           <h1 class="wordmark" aria-label="Loopr">
-            <span class="wm-text">L</span>
-            <span class="wm-o" aria-hidden="true">
-              <svg class="wm-o-svg" viewBox="0 0 72 72" width="72" height="72">
-                <circle class="wm-letter" cx="36" cy="36" r="30" />
-                <circle class="wm-o-hole" cx="36" cy="36" r="14" />
-                <circle class="wm-o-fill" cx="36" cy="36" r="12" />
-              </svg>
-            </span>
-            <span class="wm-text">opr</span>
+            <span class="wm-text">L<span class="wm-o-wrap"><span class="wm-o-fill" aria-hidden="true"></span><span class="wm-o-letter">o</span></span>opr</span>
           </h1>
           <button type="button" id="btn-howto" class="howto-btn" aria-expanded="false" aria-controls="howto-panel" title="How to play">?</button>
         </div>

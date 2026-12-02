@@ -328,11 +328,11 @@ export class Renderer {
     ctx.lineWidth = Math.max(5, cell * 0.28);
     ctx.strokeRect(-2, -2, aw + 4, ah + 4);
 
-    // Near-edge warning bands on the arena itself
+    // Near-edge warning bands — drawn under structures/trails/heads
     if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells && !effects.reduced) {
       const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
-      const pulse = 0.18 + 0.28 * urgency * (0.55 + 0.45 * Math.sin(now * 0.014));
-      ctx.fillStyle = `rgba(224, 169, 59, ${pulse.toFixed(3)})`;
+      const pulse = 0.16 + 0.24 * urgency * (0.55 + 0.45 * Math.sin(now * 0.014));
+      ctx.fillStyle = `rgba(212, 160, 60, ${pulse.toFixed(3)})`;
       const band = cell * (1.05 + 0.35 * urgency);
       if (focus.x <= CONFIG.edgeWarnCells) ctx.fillRect(0, 0, band, ah);
       if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells) ctx.fillRect(aw - band, 0, band, ah);
@@ -496,12 +496,7 @@ export class Renderer {
 
     ctx.restore();
 
-    if (focus && focus.alive && edgeDist <= CONFIG.edgeWarnCells) {
-      const urgency = 1 - edgeDist / CONFIG.edgeWarnCells;
-      const pulse = effects.reduced ? 1 : 0.7 + 0.3 * Math.sin(now * 0.014);
-      const alpha = (0.28 + 0.42 * urgency) * pulse;
-      drawEdgeVignette(ctx, this.viewW, this.viewH, focus, alpha);
-    }
+    // Edge warning stays in-world (under players). No screen-space overlay on top of heads.
 
     if (teleportAim) {
       ctx.fillStyle = "rgba(12,16,22,0.35)";
@@ -759,7 +754,7 @@ export class Renderer {
     const bodyColor = p.skin.head || p.skin.fill;
     const shade = darken(bodyColor, 0.22);
     const hat = p.hat || "none";
-    const size = cell * (p.flying ? 0.92 : 0.86);
+    const size = cell * (p.flying ? 0.98 : 0.94);
     const squash = reduced ? 0 : p.squash || 0;
     const gulp = reduced ? 0 : p.gulp || 0;
     const gulpScale = 1 + Math.sin(Math.min(1, gulp) * Math.PI) * 0.14;
@@ -795,29 +790,32 @@ export class Renderer {
     const blinking = !reduced && cycle > 3050;
     const lookX = (p.dir?.x || 0) * size * 0.08;
     const lookY = (p.dir?.y || 0) * size * 0.08;
-    const eyeY = -size * 0.08;
-    const eyeSep = size * 0.18;
-    const eyeR = Math.max(2.2, size * 0.11);
+    const eyeY = -size * 0.1;
+    const eyeSep = size * 0.22;
+    const eyeR = Math.max(3.2, size * 0.175);
     if (blinking) {
-      ctx.strokeStyle = "rgba(42,38,32,0.75)";
-      ctx.lineWidth = Math.max(1.5, size * 0.05);
+      ctx.strokeStyle = "rgba(42,38,32,0.8)";
+      ctx.lineWidth = Math.max(1.8, size * 0.06);
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(-eyeSep - eyeR * 0.7, eyeY);
-      ctx.lineTo(-eyeSep + eyeR * 0.7, eyeY);
-      ctx.moveTo(eyeSep - eyeR * 0.7, eyeY);
-      ctx.lineTo(eyeSep + eyeR * 0.7, eyeY);
+      ctx.moveTo(-eyeSep - eyeR * 0.75, eyeY);
+      ctx.lineTo(-eyeSep + eyeR * 0.75, eyeY);
+      ctx.moveTo(eyeSep - eyeR * 0.75, eyeY);
+      ctx.lineTo(eyeSep + eyeR * 0.75, eyeY);
       ctx.stroke();
     } else {
       for (const side of [-1, 1]) {
         const ex = side * eyeSep + lookX;
         const ey = eyeY + lookY;
         ctx.beginPath();
-        ctx.ellipse(ex, ey, eyeR * 1.05, eyeR * 1.15, 0, 0, Math.PI * 2);
+        ctx.ellipse(ex, ey, eyeR * 1.05, eyeR * 1.12, 0, 0, Math.PI * 2);
         ctx.fillStyle = "#f7f3ea";
         ctx.fill();
+        ctx.strokeStyle = "rgba(42,38,32,0.2)";
+        ctx.lineWidth = Math.max(1, size * 0.03);
+        ctx.stroke();
         ctx.beginPath();
-        ctx.arc(ex + lookX * 0.35, ey + lookY * 0.35, eyeR * 0.45, 0, Math.PI * 2);
+        ctx.arc(ex + lookX * 0.4, ey + lookY * 0.4, eyeR * 0.48, 0, Math.PI * 2);
         ctx.fillStyle = "#2a2620";
         ctx.fill();
       }
@@ -933,31 +931,6 @@ function drawNameTag(ctx, name, cx, headTop, emphasis, preferBelow = false) {
   ctx.stroke();
   ctx.fillStyle = "#f7f3ea";
   ctx.fillText(label, cx, y + h - 4);
-}
-
-function drawEdgeVignette(ctx, w, h, focus, alpha) {
-  const thick = Math.max(72, Math.min(w, h) * 0.2);
-  const sides = [];
-  if (focus.x <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: thick, y1: 0, rx: 0, ry: 0, rw: thick, rh: h });
-  if (focus.x >= CONFIG.cols - 1 - CONFIG.edgeWarnCells)
-    sides.push({ x0: w, y0: 0, x1: w - thick, y1: 0, rx: w - thick, ry: 0, rw: thick, rh: h });
-  if (focus.y <= CONFIG.edgeWarnCells) sides.push({ x0: 0, y0: 0, x1: 0, y1: thick, rx: 0, ry: 0, rw: w, rh: thick });
-  if (focus.y >= CONFIG.rows - 1 - CONFIG.edgeWarnCells)
-    sides.push({ x0: 0, y0: h, x1: 0, y1: h - thick, rx: 0, ry: h - thick, rw: w, rh: thick });
-
-  for (const s of sides) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(s.rx, s.ry, s.rw, s.rh);
-    ctx.clip();
-    const g = ctx.createLinearGradient(s.x0, s.y0, s.x1, s.y1);
-    g.addColorStop(0, `rgba(196, 96, 28, ${alpha.toFixed(3)})`);
-    g.addColorStop(0.5, `rgba(120, 52, 16, ${(alpha * 0.4).toFixed(3)})`);
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(s.rx, s.ry, s.rw, s.rh);
-    ctx.restore();
-  }
 }
 
 function roundRect(ctx, x, y, w, h, r) {

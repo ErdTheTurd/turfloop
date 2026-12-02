@@ -83,15 +83,18 @@ body {
   inset: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: center;
   align-items: center;
   overflow: hidden;
   padding:
-    calc(18px + var(--safe-top))
+    calc(20px + var(--safe-top))
     calc(18px + var(--safe-right))
-    calc(18px + var(--safe-bottom))
+    calc(24px + var(--safe-bottom))
     calc(18px + var(--safe-left));
-  background: rgba(232, 226, 214, 0.26);
+  /* Paper wash so territory blocks stay calm behind the UI (~40% paper + soft dim) */
+  background:
+    linear-gradient(180deg, rgba(247, 243, 234, 0.48), rgba(232, 226, 214, 0.4)),
+    rgba(42, 38, 32, 0.16);
   z-index: 20;
 }
 
@@ -105,13 +108,14 @@ body {
 
 /* Full-screen lobby — game board is the art; no floating card */
 .lobby {
-  width: min(420px, 100%);
+  width: min(440px, 100%);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
+  justify-content: center;
   gap: 14px;
   color: var(--ink);
   animation: lobby-in 340ms ease-out;
+  max-height: calc(100vh - 48px - var(--safe-top) - var(--safe-bottom));
 }
 
 .lobby-top {
@@ -123,9 +127,6 @@ body {
 
 .wordmark {
   margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 0;
   flex: 1 1 auto;
   min-width: 0;
   filter: drop-shadow(0 2px 0 rgba(42, 38, 32, 0.12));
@@ -133,38 +134,36 @@ body {
 }
 
 .wm-text {
-  font: 800 clamp(3rem, 12vw, 4.4rem)/0.9 var(--font);
-  letter-spacing: -0.05em;
+  display: inline-block;
+  font: 800 clamp(3.6rem, 14vw, 5.25rem)/0.92 var(--font);
+  letter-spacing: -0.04em;
   color: var(--ink);
 }
 
-.wm-o {
-  display: inline-flex;
-  width: clamp(2.7rem, 11vw, 4rem);
-  height: clamp(2.7rem, 11vw, 4rem);
-  margin: 0 -0.06em;
-  flex: 0 0 auto;
+.wm-o-wrap {
+  position: relative;
+  display: inline-block;
 }
 
-.wm-o-svg {
-  width: 100%;
-  height: 100%;
-  display: block;
-  overflow: visible;
+.wm-o-letter {
+  position: relative;
+  display: inline-block;
+  z-index: 1;
 }
 
-.wm-letter {
-  fill: var(--ink);
-}
-
-.wm-o-hole {
-  fill: var(--paper);
-}
-
+/* Small claim fill sits in the o counter — motif behind the glyph ring */
 .wm-o-fill {
-  fill: var(--accent);
-  transform-origin: 36px 36px;
-  transform: scale(0);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.22em;
+  height: 0.22em;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .lobby.is-ready .wm-o-fill {
@@ -172,9 +171,9 @@ body {
 }
 
 @keyframes o-claim {
-  0% { transform: scale(0); }
-  70% { transform: scale(1.08); }
-  100% { transform: scale(1); }
+  0% { transform: translate(-50%, -50%) scale(0); }
+  70% { transform: translate(-50%, -50%) scale(1.08); }
+  100% { transform: translate(-50%, -50%) scale(1); }
 }
 
 .howto-btn {
@@ -416,18 +415,28 @@ body {
 }
 
 .playing-line {
-  margin: 2px 0 0;
+  margin: 6px 0 0;
   text-align: center;
-  color: var(--ink-muted);
+  color: var(--ink);
   font: 700 0.92rem/1.2 var(--font);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f7f3ea;
+  border: 1.5px solid rgba(42, 38, 32, 0.14);
+  align-self: center;
 }
 
 .lobby-tip {
   margin: 0;
   text-align: center;
-  color: var(--ink-soft);
-  font: 600 0.88rem/1.35 var(--font);
-  min-height: 2.7em;
+  color: var(--ink);
+  font: 700 0.9rem/1.35 var(--font);
+  min-height: 2.6em;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #f7f3ea;
+  border: 2px solid rgba(42, 38, 32, 0.16);
+  box-shadow: 0 2px 0 rgba(42, 38, 32, 0.08);
 }
 
 .coin-chip {
@@ -559,7 +568,6 @@ body {
 .brand-mark {
   display: inline-flex;
   align-items: center;
-  gap: 0;
   color: rgba(244, 241, 234, 0.96);
   filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
   font: 800 1.55rem/1 var(--font);
@@ -570,9 +578,33 @@ body {
   display: inline-block;
 }
 
-.brand-mark-o {
-  display: block;
-  margin: 0 -0.04em;
+.brand-mark-o-letter {
+  position: relative;
+  display: inline-block;
+}
+
+.brand-mark-o-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.brand-mark-o-letter {
+  position: relative;
+  display: inline-block;
+  z-index: 1;
+}
+
+.brand-mark-o-fill {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0.22em;
+  height: 0.22em;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .lb-wrap {
@@ -1509,7 +1541,12 @@ body {
   }
 
   .wm-text {
-    font-size: clamp(2.6rem, 14vw, 3.2rem);
+    font-size: clamp(3rem, 15vw, 3.6rem);
+  }
+
+  .lobby-tip {
+    font-size: 0.84rem;
+    min-height: 2.4em;
   }
 
   .nick-field input,
@@ -1542,7 +1579,7 @@ body {
   }
 
   .lobby.is-ready .wm-o-fill {
-    transform: scale(1);
+    transform: translate(-50%, -50%) scale(1);
   }
 
   .pickup-toast.is-in,

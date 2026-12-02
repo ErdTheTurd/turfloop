@@ -33,6 +33,7 @@ import {
 import { startOnlinePresence, stopOnlinePresence } from "./net/online.js";
 import { MultiplayerSession } from "./net/session.js";
 import { dirName } from "./net/codec.js";
+import { canOpenShop } from "./menu.js";
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game"));
 const minimap = /** @type {HTMLCanvasElement} */ (document.getElementById("minimap"));
@@ -318,26 +319,53 @@ function startLobbyDemo() {
   game.lobbyIdle = true;
   game.start("Demo", {
     seed: (Math.random() * 1e9) | 0,
-    botCount: 4,
+    botCount: 5,
     freezeTicks: 0,
     skipStructures: true,
     skipLoadout: true,
     keepLobbyIdle: true,
   });
-  // Park the local seat so bots own the show.
+  // Park the local seat so bots own the show — clear its starter blot so it
+  // doesn't sit as a huge static territory behind the lobby stack.
   if (game.human) {
     game.human.alive = false;
     game.human.respawnAt = 0;
+    if (game.human.territoryId) {
+      game.grid.clearOwner(game.human.territoryId);
+      game.human.cellsOwned = 0;
+    }
   }
   lobbyDemo = true;
   lobbyDemoPaused = reduced || document.hidden;
   renderer.resize();
+  // Slightly wider lobby view so multiple territories read as motion, not one blot.
+  renderer.cell = Math.max(9, renderer.cell * 0.82);
+  renderer.ensureTerrain();
   renderer.terrainDirty = true;
   refreshPalette();
-  const cam = game.players.find((p) => p.alive && p.isBot) || game.players[1];
-  if (cam) renderer.follow(cam.x, cam.y, true);
-  if (lobbyDemoPaused) game.advanceVisuals(0);
+  followLobbyDemoCamera(true);
+  if (lobbyDemoPaused) {
+    // Nudge bots a bit so a static frame still shows trails/claims.
+    for (let i = 0; i < 80 && !reduced; i++) game.step();
+    game.advanceVisuals(0);
+  } else {
+    for (let i = 0; i < 48; i++) game.step();
+  }
   requestAnimationFrame(() => screenTitle?.classList.add("is-ready"));
+}
+
+function followLobbyDemoCamera(snap = false) {
+  const bots = game.players.filter((p) => p.alive && p.isBot);
+  if (!bots.length) return;
+  let x = 0;
+  let y = 0;
+  for (const b of bots) {
+    x += b.drawX ?? b.x;
+    y += b.drawY ?? b.y;
+  }
+  x /= bots.length;
+  y /= bots.length;
+  renderer.follow(x, y, snap);
 }
 
 function showTitle() {
@@ -468,11 +496,11 @@ function refreshPaletteSparse() {
 }
 
 /**
- * Shop is menu-only — never opened while the sim is running.
+ * Shop is menu-only — never mid-match. Lobby idle demo still has running=true.
  * @param {"title" | "over"} [from]
  */
 function showShop(from = "title") {
-  if (game.running) return;
+  if (!canOpenShop(game)) return;
   shopReturn = from === "over" ? "over" : "title";
   cancelCoinCountUp();
   overlay?.classList.remove("hidden");
@@ -485,6 +513,10 @@ function showShop(from = "title") {
   refreshCoinsUI();
   btnShopBack?.focus();
 }
+
+// Expose for browser QA / regression checks.
+window.__TURFLOOP_CAN_OPEN_SHOP__ = () => canOpenShop(game);
+window.__TURFLOOP_SHOW_SHOP__ = (from = "title") => showShop(from);
 
 function closeShop() {
   if (shopReturn === "over" && showingOver) reopenOverScreen();
@@ -1028,8 +1060,7 @@ function frame(ts) {
   if (!lobbyDemo) drainPickupNotices();
   if (!lobbyDemo && (game.over || game.localOut) && !showingOver) showOver();
   if (lobbyDemo) {
-    const cam = game.players.find((p) => p.alive && p.isBot) || game.players.find((p) => p.alive);
-    if (cam) renderer.follow(cam.drawX, cam.drawY, false);
+    followLobbyDemoCamera(false);
   } else if (game.human) {
     renderer.follow(game.human.drawX, game.human.drawY, false);
   }
@@ -1146,7 +1177,8 @@ inventoryEl?.addEventListener("click", (e) => {
 });
 
 shopListEl?.addEventListener("click", (e) => {
-  if (game.running) return;
+  // Lobby idle demo keeps running=true; allow buys whenever the shop may open.
+  if (!canOpenShop(game)) return;
   const btn = e.target instanceof HTMLElement ? e.target.closest(".shop-action") : null;
   if (!btn || btn.hasAttribute("disabled") || btn.getAttribute("aria-disabled") === "true") return;
   const id = btn.getAttribute("data-id");
