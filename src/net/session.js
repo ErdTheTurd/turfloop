@@ -28,6 +28,8 @@ export class MultiplayerSession {
     /** @type {Map<string, {peerId:string, nick:string, joinedAt:number, team?:string|null}>} */
     this.peers = new Map();
     this.hostId = null;
+    /** @type {Set<string>} peers that went silent (no snap/host beat) */
+    this._silentHosts = new Set();
     this._snapTimer = 0;
     this._inputTimer = 0;
     this._lastHostBeat = 0;
@@ -195,6 +197,10 @@ export class MultiplayerSession {
       });
     }
     this.peers = next;
+    // Drop silence marks for peers that left
+    for (const id of [...this._silentHosts]) {
+      if (!next.has(id)) this._silentHosts.delete(id);
+    }
     const prevHost = this.hostId;
     this._electHost();
     if (this.active && this.isHost && prevHost !== this.peerId) {
@@ -206,8 +212,24 @@ export class MultiplayerSession {
     if (this.isHost) this._reconcileHumansAndBots();
   }
 
-  _electHost() {
-    const list = [...this.peers.values()];
+  _electHost({ skipSilent = true } = {}) {
+    let list = [...this.peers.values()];
+    if (skipSilent && this._silentHosts.size) {
+      const filtered = list.filter((p) => !this._silentHosts.has(p.peerId));
+      if (filtered.length) {
+        list = filtered;
+      } else {
+        // Every peer is silent — take the seat ourselves if present
+        const self = list.find((p) => p.peerId === this.peerId);
+        if (self) {
+          const was = this.isHost;
+          this.hostId = this.peerId;
+          this.isHost = true;
+          if (!was) this.hooks.onHostChange?.(true);
+          return;
+        }
+      }
+    }
     if (!list.length) {
       this.isHost = true;
       this.hostId = this.peerId;
@@ -332,6 +354,8 @@ export class MultiplayerSession {
 
   _onHostClaim(payload) {
     if (!payload?.hostId) return;
+    // A live claim clears silent stigma for that peer
+    this._silentHosts.delete(payload.hostId);
     this.hostId = payload.hostId;
     this.isHost = this.hostId === this.peerId;
     this._lastHostBeat = Date.now();
@@ -373,15 +397,23 @@ export class MultiplayerSession {
   }
 
   _onSnap(payload) {
-    if (this.isHost) return;
     if (!payload) return;
+    // Live snaps prove the sender is a real host
+    if (payload.host) {
+      this._silentHosts.delete(payload.host);
+      this.hostId = payload.host;
+    }
     this._lastHostBeat = Date.now();
-    if (payload.host) this.hostId = payload.host;
+    // If we thought we were host but someone else is broadcasting, yield
+    if (this.isHost && payload.host && payload.host !== this.peerId) {
+      this.isHost = false;
+      this.hooks.onHostChange?.(false);
+    }
+    if (this.isHost) return;
     applySnapshot(this.game, payload, this.peerId, this._scratch);
     this.game.running = !this.game.over;
     this.game.multiplayer = true;
     this.game.effects.terrainDirty = true;
-    // Mark renderer dirty via game hook if present
     this.game._terrainDirty = true;
     this.hooks.onStatus?.("client");
   }
@@ -442,10 +474,13 @@ export class MultiplayerSession {
     } else {
       // Client: detect host silence → claim host
       if (Date.now() - this._lastHostBeat > NET.hostTimeoutMs) {
-        this._electHost();
+        // Mark the silent host so presence order can't re-elect a zombie forever
+        if (this.hostId && this.hostId !== this.peerId) {
+          this._silentHosts.add(this.hostId);
+        }
+        this._electHost({ skipSilent: true });
         if (this.isHost) {
           this.setStatus("host");
-          // Reclaim control of our existing player before reconciling others
           const me =
             this.game.players.find((p) => p.netPeerId === this.peerId) || this.game.human;
           if (me) {
@@ -459,6 +494,7 @@ export class MultiplayerSession {
           this._broadcastHost();
           this._sendSnap(true);
           this.hooks.onHostChange?.(true);
+          this._lastHostBeat = Date.now();
         }
       }
       this._inputTimer += dt;
