@@ -10,7 +10,7 @@ import { Game } from "./game.js";
 import { Renderer } from "./render.js";
 import { Input, isCoarsePointer } from "./input.js";
 import { POWERUP_DEFS } from "./powerups.js";
-import { TIP_COPY, hasSeenTip, markTipSeen } from "./tips.js";
+import { TIP_COPY, LOBBY_ROTATING_TIPS } from "./tips.js";
 import {
   loadCoins,
   addCoins,
@@ -28,7 +28,7 @@ import {
   saveLoadout,
   loadoutSlotCount,
 } from "./economy.js";
-import { startOnlinePresence } from "./net/online.js";
+import { startOnlinePresence, stopOnlinePresence } from "./net/online.js";
 import { MultiplayerSession } from "./net/session.js";
 import { dirName } from "./net/codec.js";
 
@@ -64,10 +64,8 @@ const coinCountEl = document.getElementById("coin-count");
 const shopCoinsEl = document.getElementById("shop-coins");
 const shopListEl = document.getElementById("shop-list");
 const overCoinsEl = document.getElementById("over-coins");
-const tipOverlay = document.getElementById("tip-overlay");
-const tipTitle = document.getElementById("tip-title");
-const tipBody = document.getElementById("tip-body");
-const btnTipOk = document.getElementById("btn-tip-ok");
+const howtoBody = document.getElementById("howto-body");
+const lobbyTipEl = document.getElementById("lobby-tip");
 const onlineCountEl = document.getElementById("online-count");
 const netStatusEl = document.getElementById("net-status");
 
@@ -82,17 +80,16 @@ let selectedMode = loadMode();
 let shopTab = "cosmetics";
 let raf = 0;
 let last = 0;
-let lbTimer = 0;
 let hintTimer = 0;
 let showingOver = false;
 let lbCollapsed = loadLbCollapsed();
-/** @type {import("./tips.js").TipId | null} */
-let activeTip = null;
-/** @type {import("./tips.js").TipId[]} */
-let tipQueue = [];
-let prevBoosting = false;
-let prevInvLen = 0;
-let prevFlying = false;
+let lobbyTipIndex = 0;
+let lobbyTipTimer = 0;
+let minimapTimer = 0;
+let hudSyncTimer = 0;
+/** @type {number[]} debug frame draw costs (ms) */
+const _drawCosts = [];
+let _perfSampleLeft = 0;
 
 function netSend(partial) {
   if (mpActive && mp && !mp.isHost) {
@@ -235,6 +232,8 @@ function showTitle() {
   game.multiplayer = false;
   refreshCoinsUI();
   updateNetStatus();
+  fillHowtoPanel();
+  showLobbyTip(true);
 }
 
 function setNetStatus(text) {
@@ -393,19 +392,12 @@ function enterArena() {
   hintTimer = 4200;
   syncLbCollapsedUI();
   updateLeaderboard();
-  tipQueue = [];
-  activeTip = null;
-  hideTip();
   syncInventory();
   syncGearBar();
   const ups = loadUpgrades();
   input.setHeliVisible(ups.helicopter > 0);
-  prevBoosting = false;
-  prevInvLen = game.human?.inventory.length || 0;
-  prevFlying = false;
-  queueTip("tutorial");
-  if (ups.helicopter > 0) queueTip("heli");
   updateNetStatus();
+  if (_perfSampleLeft <= 0) _perfSampleLeft = 5000;
 }
 
 async function play() {
@@ -560,8 +552,6 @@ function syncGearBar() {
   if (!gearBarEl) return;
   const stash = loadGearStash();
   const icons = { sentry: "⬡", turret: "◎", wall: "▬", mine: "✦", scout: "⌁" };
-  const anyGear = GEAR_ITEMS.some((g) => (stash[g.id] || 0) > 0);
-  if (anyGear) queueTip("gear");
   gearBarEl.innerHTML = GEAR_ITEMS.filter((g) => (stash[g.id] || 0) > 0)
     .map(
       (g) => `<button type="button" class="gear-slot" data-gear="${g.id}" title="${escapeHtml(`${g.name}: ${g.desc}`)}">
@@ -572,70 +562,31 @@ function syncGearBar() {
     .join("");
 }
 
-/** @param {import("./tips.js").TipId} id */
-function queueTip(id) {
-  if (hasSeenTip(id) || activeTip === id || tipQueue.includes(id)) return;
-  tipQueue.push(id);
-  if (!activeTip) flushTipQueue();
+function fillHowtoPanel() {
+  if (!howtoBody) return;
+  const ids = /** @type {(keyof typeof TIP_COPY)[]} */ ([
+    "tutorial",
+    "turret",
+    "pickup",
+    "boost",
+    "gear",
+    "heli",
+  ]);
+  howtoBody.innerHTML = ids
+    .map((id) => {
+      const t = TIP_COPY[id];
+      return `<h3>${escapeHtml(t.title)}</h3><p>${escapeHtml(t.body)}</p>`;
+    })
+    .join("");
 }
 
-function flushTipQueue() {
-  while (tipQueue.length && !activeTip) {
-    const id = tipQueue.shift();
-    if (!id || hasSeenTip(id)) continue;
-    showTip(id);
-    break;
-  }
-}
-
-/** @param {import("./tips.js").TipId} id */
-function showTip(id) {
-  const copy = TIP_COPY[id];
-  if (!copy || !tipOverlay) return;
-  activeTip = id;
-  if (tipTitle) tipTitle.textContent = copy.title;
-  if (tipBody) tipBody.textContent = copy.body;
-  tipOverlay.classList.remove("hidden");
-  // Solo: pause input. Multiplayer: keep steering — don't stall the room.
-  if (!mpActive) input.setEnabled(false);
-}
-
-function hideTip() {
-  tipOverlay?.classList.add("hidden");
-  activeTip = null;
-}
-
-function dismissTip() {
-  if (!activeTip) return;
-  markTipSeen(activeTip);
-  hideTip();
-  if (game.running && !showingOver) input.setEnabled(true);
-  flushTipQueue();
-}
-
-function considerContextualTips() {
-  const h = game.human;
-  if (!h?.alive || !game.running || activeTip) return;
-
-  // After a short successful boost, explain the risk (avoids canceling the first hold)
-  if (h.wantBoost && h.boostMeter < 0.92) queueTip("boost");
-  prevBoosting = !!h.wantBoost;
-
-  const invLen = h.inventory.length;
-  if (invLen > prevInvLen) queueTip("pickup");
-  prevInvLen = invLen;
-
-  if (h.flying && !prevFlying) queueTip("heli");
-  prevFlying = !!h.flying;
-
-  for (const s of game.structures) {
-    if (s.kind !== "turret") continue;
-    const d = Math.hypot(h.x - s.x, h.y - s.y);
-    if (d <= CONFIG.turretRange + 2) {
-      queueTip("turret");
-      break;
-    }
-  }
+function showLobbyTip(reset = false) {
+  if (!lobbyTipEl) return;
+  if (reset) lobbyTipIndex = 0;
+  const id = LOBBY_ROTATING_TIPS[lobbyTipIndex % LOBBY_ROTATING_TIPS.length];
+  const tip = TIP_COPY[id];
+  lobbyTipEl.innerHTML = `<strong>${escapeHtml(tip.title)}</strong> — ${escapeHtml(tip.body)}`;
+  lobbyTipTimer = 5500;
 }
 
 function syncMeters() {
@@ -663,12 +614,23 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
+/** Reused buffer — avoid allocating a new pickup view array every frame. */
+const _pickupView = [];
 function pickupView() {
-  return game.pickups.map((p) => ({
-    ...p,
-    color: POWERUP_DEFS[p.type]?.color,
-    icon: POWERUP_DEFS[p.type]?.icon,
-  }));
+  const src = game.pickups;
+  while (_pickupView.length < src.length) _pickupView.push({});
+  _pickupView.length = src.length;
+  for (let i = 0; i < src.length; i++) {
+    const p = src[i];
+    const row = _pickupView[i];
+    row.x = p.x;
+    row.y = p.y;
+    row.id = p.id;
+    row.type = p.type;
+    row.color = POWERUP_DEFS[p.type]?.color;
+    row.icon = POWERUP_DEFS[p.type]?.icon;
+  }
+  return _pickupView;
 }
 
 function frame(ts) {
@@ -679,35 +641,32 @@ function frame(ts) {
 
   if (mpActive && mp) mp.update(dt);
 
-  // In multiplayer, tips must NOT pause the shared sim (host ticks for everyone).
-  const tipPausesSim = !!(activeTip && !mpActive);
-  if (!tipPausesSim) {
-    if (mpActive && mp && !mp.isHost) {
-      // Client: host drives sim; animate effects + head glide locally
-      game.effects.update(dt / 1000);
-      game.advanceVisuals(dt);
-      if (game._terrainDirty) {
-        renderer.terrainDirty = true;
-        game._terrainDirty = false;
-      }
-      if (game.players.length) refreshPaletteSparse();
-    } else if (game.running || (!game.over && game.players.length)) {
-      game.update(dt);
-    } else if (game.players.length) {
-      game.effects.update(dt / 1000);
-      game.advanceVisuals(dt);
-    }
+  if (mpActive && mp && !mp.isHost) {
+    // Client: host drives sim; animate effects + head glide locally
+    game.effects.update(dt / 1000);
+    game.advanceVisuals(dt);
+    // Incremental owner sync — never force full terrain rebuild every snap
+    if (game.players.length) refreshPaletteSparse();
+  } else if (game.running || (!game.over && game.players.length)) {
+    game.update(dt);
   } else if (game.players.length) {
     game.effects.update(dt / 1000);
     game.advanceVisuals(dt);
   }
 
-  if (!activeTip && game.running && !game.over) considerContextualTips();
+  if (!overlay?.classList.contains("hidden") && !screenTitle?.classList.contains("hidden")) {
+    lobbyTipTimer -= dt;
+    if (lobbyTipTimer <= 0) {
+      lobbyTipIndex += 1;
+      showLobbyTip();
+    }
+  }
 
   if (game.over && !showingOver) showOver();
   if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
 
   const edgeDist = game.humanEdgeDistance();
+  const t0 = _perfSampleLeft > 0 ? performance.now() : 0;
   renderer.draw({
     grid: game.grid,
     players: game.players,
@@ -721,8 +680,30 @@ function frame(ts) {
     structures: game.structures,
     detectorRange: game.detectorRange,
   });
+  if (_perfSampleLeft > 0) {
+    _drawCosts.push(performance.now() - t0);
+    _perfSampleLeft -= dt;
+    if (_perfSampleLeft <= 0 && _drawCosts.length) {
+      const sorted = _drawCosts.slice().sort((a, b) => a - b);
+      const pct = (p) => sorted[Math.min(sorted.length - 1, (sorted.length * p) | 0)];
+      const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+      const report = {
+        n: sorted.length,
+        meanMs: +mean.toFixed(2),
+        p50: +pct(0.5).toFixed(2),
+        p95: +pct(0.95).toFixed(2),
+        p99: +pct(0.99).toFixed(2),
+        over8ms: +((sorted.filter((x) => x > 8).length / sorted.length) * 100).toFixed(1),
+      };
+      console.info("[turfloop] draw cost", report);
+      window.__TURFLOOP_PERF__ = report;
+      _drawCosts.length = 0;
+    }
+  }
 
-  if (minimapCtx) {
+  minimapTimer -= dt;
+  if (minimapCtx && minimapTimer <= 0 && game.players.length) {
+    minimapTimer = 100; // ~10 Hz — minimap is HUD chrome, not gameplay-critical
     renderer.drawMinimap(minimapCtx, {
       grid: game.grid,
       players: game.players,
@@ -750,9 +731,9 @@ function frame(ts) {
     if (placing) placeBanner.textContent = `Place ${game.placeMode.kind} · tap map`;
   }
 
-  lbTimer -= dt;
-  if (lbTimer <= 0 && game.players.length) {
-    lbTimer = 180;
+  hudSyncTimer -= dt;
+  if (hudSyncTimer <= 0 && game.players.length) {
+    hudSyncTimer = 200;
     updateLeaderboard();
     syncInventory();
     syncMeters();
@@ -848,27 +829,42 @@ btnAgain?.addEventListener("click", () => play());
 btnMenu?.addEventListener("click", () => showTitle());
 btnShop?.addEventListener("click", () => showShop());
 btnShopBack?.addEventListener("click", () => showTitle());
-btnTipOk?.addEventListener("click", () => dismissTip());
-tipOverlay?.addEventListener("click", (e) => {
-  if (e.target === tipOverlay) dismissTip();
-});
 nickInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") play();
-});
-window.addEventListener("keydown", (e) => {
-  if (activeTip && (e.key === "Enter" || e.key === "Escape" || e.key === " ")) {
-    e.preventDefault();
-    dismissTip();
-  }
 });
 
 window.addEventListener("resize", onResize);
 window.__TURFLOOP_GAME__ = game;
 
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    // Shared Supabase quota: drop room + presence while the tab is backgrounded
+    if (mp) {
+      mp.leave();
+      mp = null;
+    }
+    mpActive = false;
+    game.multiplayer = false;
+    stopOnlinePresence();
+    if (game.running) {
+      game.running = false;
+      showTitle();
+      setNetStatus("Paused · tab hidden");
+    }
+  } else {
+    startOnlinePresence((n) => {
+      if (onlineCountEl) onlineCountEl.textContent = String(n);
+      if (!mpActive && !game.running) updateNetStatus();
+    });
+    updateNetStatus();
+  }
+});
+
 nickInput.value = loadNick();
 syncLbCollapsedUI();
 syncModeUI();
 refreshCoinsUI();
+fillHowtoPanel();
 onResize();
 showTitle();
 startOnlinePresence((n) => {

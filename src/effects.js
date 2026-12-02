@@ -6,7 +6,7 @@ import { prefersReducedMotion } from "./config.js";
 export class Effects {
   constructor() {
     this.reduced = prefersReducedMotion();
-    this.bursts = Array.from({ length: 48 }, () => ({
+    this.bursts = Array.from({ length: 28 }, () => ({
       active: false,
       x: 0,
       y: 0,
@@ -17,14 +17,14 @@ export class Effects {
       color: "#fff",
       size: 2,
     }));
-    this.fills = Array.from({ length: 12 }, () => ({
+    this.fills = Array.from({ length: 6 }, () => ({
       active: false,
       cells: /** @type {Array<{x:number,y:number}>} */ ([]),
       color: "#fff",
       t: 0,
       duration: 0.35,
     }));
-    this.pops = Array.from({ length: 16 }, () => ({
+    this.pops = Array.from({ length: 10 }, () => ({
       active: false,
       x: 0,
       y: 0,
@@ -33,7 +33,7 @@ export class Effects {
       t: 0,
       duration: 0.8,
     }));
-    this.lasers = Array.from({ length: 10 }, () => ({
+    this.lasers = Array.from({ length: 6 }, () => ({
       active: false,
       x0: 0,
       y0: 0,
@@ -69,19 +69,19 @@ export class Effects {
    * @param {string} color
    */
   knockout(x, y, color) {
-    this._burst(x, y, color, 8, 40, 140, 0.35);
+    this._burst(x, y, color, 5, 40, 120, 0.3);
   }
 
   pickupBurst(x, y, color) {
-    this._burst(x, y, color, 6, 20, 90, 0.3);
+    this._burst(x, y, color, 4, 20, 80, 0.25);
   }
 
   powerActivate(x, y, color) {
-    this._burst(x, y, color, 8, 30, 110, 0.35);
+    this._burst(x, y, color, 5, 30, 100, 0.28);
   }
 
   teleportBurst(x, y, color) {
-    this._burst(x, y, color, 10, 50, 160, 0.4);
+    this._burst(x, y, color, 6, 40, 130, 0.32);
   }
 
   laserShot(x0, y0, x1, y1, color = "#ff8a5c") {
@@ -102,7 +102,7 @@ export class Effects {
     // Cap live bursts so mid-game stays near 60fps
     let live = 0;
     for (let i = 0; i < this.bursts.length; i++) if (this.bursts[i].active) live++;
-    if (live > 36) count = Math.min(count, 3);
+    if (live > 18) count = Math.min(count, 2);
     for (let n = 0; n < count; n++) {
       const p = this.bursts[this._burstI++ % this.bursts.length];
       const a = Math.random() * Math.PI * 2;
@@ -128,7 +128,7 @@ export class Effects {
     const f = this.fills[this._fillI++ % this.fills.length];
     f.active = true;
     // Cap cells painted per sweep for GPU/CPU budget
-    f.cells = cells.length > 180 ? cells.slice(0, 180) : cells;
+    f.cells = cells.length > 120 ? cells.slice(0, 120) : cells;
     f.color = color;
     f.t = 0;
     f.duration = Math.min(0.7, 0.28 + f.cells.length * 0.0012);
