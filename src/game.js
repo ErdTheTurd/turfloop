@@ -457,6 +457,7 @@ export class Game {
     p.clearTrail();
     p.x = gx;
     p.y = gy;
+    p.snapVisual(gx, gy);
     p.outside = !this.ownsCell(p, gx, gy);
     this.effects.teleportBurst?.(gx, gy, p.skin.trail);
     this.teleportPicker = null;
@@ -470,16 +471,31 @@ export class Game {
   update(dtMs) {
     if (!this.running) return;
     this.effects.update(dtMs / 1000);
-    if (this.over) return;
+    if (this.over) {
+      this.advanceVisuals(dtMs);
+      return;
+    }
     // While aiming teleport / placing gear, freeze simulation for fairness
-    if (this.teleportPicker || this.placeMode) return;
+    if (!(this.teleportPicker || this.placeMode)) {
+      this.accum += dtMs;
+      const step = CONFIG.tickMs;
+      if (this.accum > step * 5) this.accum = step * 5;
+      while (this.accum >= step) {
+        this.accum -= step;
+        this.step();
+      }
+    }
+    this.advanceVisuals(dtMs);
+  }
 
-    this.accum += dtMs;
-    const step = CONFIG.tickMs;
-    if (this.accum > step * 5) this.accum = step * 5;
-    while (this.accum >= step) {
-      this.accum -= step;
-      this.step();
+  /** Glide heads every frame (also called on MP clients that don't host the sim). */
+  advanceVisuals(dtMs) {
+    for (const p of this.players) {
+      if (!p.alive) {
+        p.snapVisual(p.x, p.y);
+        continue;
+      }
+      p.advanceVisual(dtMs);
     }
   }
 
@@ -880,8 +896,12 @@ export class Game {
         p.pushTrailStep(nx, ny, p.dir, wide, (x, y) => this.grid.inBounds(x, y));
       }
 
+      const ox = p.x;
+      const oy = p.y;
       p.x = nx;
       p.y = ny;
+      const cellMs = CONFIG.tickMs / Math.max(0.35, p.speedMul() || CONFIG.baseSpeed);
+      p.queueCellGlide(ox, oy, nx, ny, cellMs);
       p.aliveTicks++;
       if (p.graceTicks > 0) p.graceTicks--;
     }
@@ -1233,6 +1253,7 @@ export class Game {
       netPeerId: row.peer || null,
     });
     if (row.eid) p.entityId = row.eid;
+    p._visReady = false; // first row apply snaps pose
     this.players.push(p);
     if (isLocal) this._netClaimLocal(p);
     return p;
@@ -1275,14 +1296,26 @@ export class Game {
     p.graceTicks = row.grace | 0;
 
     if (row.x != null && row.y != null) {
-      p.x = row.x | 0;
-      p.y = row.y | 0;
+      const nx = row.x | 0;
+      const ny = row.y | 0;
       if (row.dir) {
         const d = DIRS[row.dir] || p.dir;
         p.dir = d;
         p.nextDir = d;
       }
       p.outside = !!row.out;
+      const manhattan = Math.abs(nx - p.x) + Math.abs(ny - p.y);
+      if (!p.alive || !p._visReady || manhattan > 4) {
+        p.x = nx;
+        p.y = ny;
+        p.snapVisual(nx, ny);
+        p._visReady = true;
+      } else if (manhattan > 0) {
+        p.setNetVisualTarget(nx, ny, p.dir);
+      } else {
+        p.x = nx;
+        p.y = ny;
+      }
       if (Array.isArray(row.tr)) {
         p.clearTrail();
         for (let i = 0; i + 1 < row.tr.length; i += 2) p.pushTrailCell(row.tr[i], row.tr[i + 1]);

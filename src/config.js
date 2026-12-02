@@ -4,24 +4,24 @@ export const CONFIG = {
   cols: 72,
   rows: 72,
   /**
-   * Deliberate genre pace: ~3.6 cells/sec base (1 cell per tick).
-   * Boost ~5.6 cells/sec. Durations below are retuned in ticks for this cadence.
+   * Base pace: 1 cell/tick at ~4.8 cells/sec (~30% faster than the old 280ms tick).
+   * Boost ~7.4 cells/sec. Tick-based durations retuned so wall-clock feel matches.
    */
-  tickMs: 280,
+  tickMs: 210,
   startTerritory: 5,
   humanStartBonus: 1,
   botCount: 5,
-  respawnDelayMs: 1600,
-  spawnGraceTicks: 14,
-  humanGraceBonus: 6,
-  roundFreezeTicks: 12,
+  respawnDelayMs: 1500,
+  spawnGraceTicks: 19,
+  humanGraceBonus: 8,
+  roundFreezeTicks: 16,
   minSpawnSeparation: 26,
-  botWarmupTicks: 70,
-  botRampTicks: 90,
+  botWarmupTicks: 93,
+  botRampTicks: 120,
   edgeWarnCells: 6,
   humanEdgeForgive: 5,
   softEdgeBounce: true,
-  cameraLerp: 0.12,
+  cameraLerp: 0.14,
 
   /** Movement: 1.0 base cells/tick; boost multiplies */
   baseSpeed: 1,
@@ -31,17 +31,17 @@ export const CONFIG = {
   boostTrailWidth: 3,
 
   inventoryMax: 5,
-  pickupSpawnEveryTicks: 40,
+  pickupSpawnEveryTicks: 53,
   pickupMaxOnMap: 8,
 
-  shieldTicks: 22, // ~6s
-  invisMinTicks: 28, // ~8s
-  invisMaxTicks: 50, // ~14s
-  speedBuffTicks: 55,
+  shieldTicks: 29, // ~6s
+  invisMinTicks: 37, // ~8s
+  invisMaxTicks: 67, // ~14s
+  speedBuffTicks: 73,
   speedBuffMul: 1.28,
   magnetRing: 1,
-  freezeSlowTicks: 11, // ~3s
-  freezeHardTicks: 36, // ~10s
+  freezeSlowTicks: 15, // ~3s
+  freezeHardTicks: 48, // ~10s
   freezeProximity: 3,
   freezeTrailHits: 3,
   paintBombRadius: 3,
@@ -49,16 +49,16 @@ export const CONFIG = {
   /** Structures / shop gear */
   neutralTurretCount: 5,
   turretRange: 6,
-  turretWindupTicks: 8, // ~2.2s readable telegraph
+  turretWindupTicks: 11, // ~2.3s readable telegraph
   sentryRange: 2,
   sentryMaxZaps: 3,
   wallLength: 3,
-  mineFreezeTicks: 11, // ~3s
-  scoutRevealTicks: 22, // ~6s
+  mineFreezeTicks: 15, // ~3s
+  scoutRevealTicks: 29, // ~6s
   scoutNearLand: 8,
-  heliFuelTicks: 36, // ~10s flight
-  heliLandVulnTicks: 4, // ~1.1s
-  heliCooldownTicks: 72, // ~20s
+  heliFuelTicks: 48, // ~10s flight
+  heliLandVulnTicks: 5, // ~1.1s
+  heliCooldownTicks: 96, // ~20s
   heliSpeedMul: 1.35,
   defenseCapPerRound: 4,
   rallyBonusRadius: 2,

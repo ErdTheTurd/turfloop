@@ -683,8 +683,9 @@ function frame(ts) {
   const tipPausesSim = !!(activeTip && !mpActive);
   if (!tipPausesSim) {
     if (mpActive && mp && !mp.isHost) {
-      // Client: host drives sim; only animate effects locally
+      // Client: host drives sim; animate effects + head glide locally
       game.effects.update(dt / 1000);
+      game.advanceVisuals(dt);
       if (game._terrainDirty) {
         renderer.terrainDirty = true;
         game._terrainDirty = false;
@@ -694,15 +695,17 @@ function frame(ts) {
       game.update(dt);
     } else if (game.players.length) {
       game.effects.update(dt / 1000);
+      game.advanceVisuals(dt);
     }
   } else if (game.players.length) {
     game.effects.update(dt / 1000);
+    game.advanceVisuals(dt);
   }
 
   if (!activeTip && game.running && !game.over) considerContextualTips();
 
   if (game.over && !showingOver) showOver();
-  if (game.human) renderer.follow(game.human.x, game.human.y, false);
+  if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
 
   const edgeDist = game.humanEdgeDistance();
   renderer.draw({

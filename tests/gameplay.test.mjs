@@ -409,9 +409,31 @@ describe("cloak duration", () => {
 describe("deliberate pace", () => {
   it("moves roughly a few cells per second", () => {
     const cellsPerSec = CONFIG.baseSpeed / (CONFIG.tickMs / 1000);
-    assert.ok(cellsPerSec >= 2 && cellsPerSec <= 5, `got ${cellsPerSec}`);
+    assert.ok(cellsPerSec >= 4 && cellsPerSec <= 5.5, `got ${cellsPerSec}`);
     assert.ok(CONFIG.boostSpeed > CONFIG.baseSpeed);
     assert.ok(CONFIG.softEdgeBounce);
+  });
+});
+
+describe("smooth head glide", () => {
+  it("interpolates draw position linearly between cells", async () => {
+    const { Player } = await import("../src/player.js");
+    const { DIRS } = await import("../src/config.js");
+    const p = new Player(
+      { id: 1, name: "You", fill: "#0", trail: "#0", head: "#0", isHuman: true },
+      { x: 10, y: 10 },
+      DIRS.RIGHT
+    );
+    p.x = 11;
+    p.y = 10;
+    p.queueCellGlide(10, 10, 11, 10, 200);
+    assert.ok(p.moveFrac < 1);
+    p.advanceVisual(100);
+    assert.ok(Math.abs(p.drawX - 10.5) < 0.05, `drawX=${p.drawX}`);
+    assert.equal(p.drawY, 10);
+    p.advanceVisual(100);
+    assert.ok(p.moveFrac >= 1);
+    assert.ok(Math.abs(p.drawX - 11) < 0.01);
   });
 });
 

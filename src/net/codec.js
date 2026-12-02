@@ -309,8 +309,20 @@ export function applySnapshot(game, snap, localPeerId, scratch = {}) {
   if (selfBag && game.human) {
     const p = game.human;
     if (selfBag.x != null) {
-      p.x = selfBag.x | 0;
-      p.y = selfBag.y | 0;
+      const nx = selfBag.x | 0;
+      const ny = selfBag.y | 0;
+      const manhattan = Math.abs(nx - p.x) + Math.abs(ny - p.y);
+      if (!p._visReady || manhattan > 4) {
+        p.x = nx;
+        p.y = ny;
+        p.snapVisual(nx, ny);
+        p._visReady = true;
+      } else if (manhattan > 0) {
+        p.setNetVisualTarget(nx, ny, p.dir);
+      } else {
+        p.x = nx;
+        p.y = ny;
+      }
     }
     if (selfBag.dir) {
       const d = dirFromName(selfBag.dir);
