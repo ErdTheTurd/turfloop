@@ -395,11 +395,14 @@ function showTitle() {
 function openHowto() {
   howtoPanel?.classList.remove("hidden");
   btnHowto?.setAttribute("aria-expanded", "true");
+  btnHowtoClose?.focus();
 }
 
 function closeHowto() {
+  const hadFocus = !!howtoPanel && howtoPanel.contains(document.activeElement);
   howtoPanel?.classList.add("hidden");
   btnHowto?.setAttribute("aria-expanded", "false");
+  if (hadFocus) btnHowto?.focus();
 }
 
 function reopenOverScreen() {
