@@ -155,7 +155,8 @@ body {
 .wm-o-fill {
   position: absolute;
   left: 50%;
-  top: 50%;
+  /* Optical center of Nunito's o counter sits a touch below 50% */
+  top: 55%;
   width: 0.22em;
   height: 0.22em;
   margin: 0;
@@ -597,7 +598,7 @@ body {
 .brand-mark-o-fill {
   position: absolute;
   left: 50%;
-  top: 50%;
+  top: 55%;
   width: 0.22em;
   height: 0.22em;
   border-radius: 50%;
