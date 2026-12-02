@@ -33,7 +33,15 @@ import {
 import { startOnlinePresence, stopOnlinePresence } from "./net/online.js";
 import { MultiplayerSession } from "./net/session.js";
 import { dirName } from "./net/codec.js";
-import { canOpenShop } from "./menu.js";
+import {
+  canOpenShop,
+  normalizeMode,
+  normalizeNetwork,
+  shouldConnectOnline,
+  shouldShowPlayingCount,
+  lobbyStatusLabel,
+  CONNECT_FAIL_NOTICE,
+} from "./menu.js";
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game"));
 const minimap = /** @type {HTMLCanvasElement} */ (document.getElementById("minimap"));
@@ -74,9 +82,11 @@ const howtoPanel = document.getElementById("howto-panel");
 const btnHowto = document.getElementById("btn-howto");
 const btnHowtoClose = document.getElementById("btn-howto-close");
 const lobbyTipEl = document.getElementById("lobby-tip");
-const onlineCountEl = document.getElementById("online-count");
 const netStatusEl = document.getElementById("net-status");
 const playingLine = document.getElementById("playing-line");
+const connectNoticeEl = document.getElementById("connect-notice");
+/** @type {number} */
+let onlinePresenceCount = 0;
 
 const game = new Game();
 const renderer = new Renderer(canvas);
@@ -86,7 +96,10 @@ let mp = null;
 let mpActive = false;
 
 let selectedMode = loadMode();
+let selectedNetwork = loadNetwork();
 let shopTab = "cosmetics";
+/** @type {ReturnType<typeof setTimeout> | 0} */
+let connectNoticeTimer = 0;
 /** @type {"title" | "over"} */
 let shopReturn = "title";
 let raf = 0;
@@ -248,14 +261,28 @@ function saveLbCollapsed(v) {
 }
 function loadMode() {
   try {
-    return localStorage.getItem(CONFIG.modeKey) === "team" ? "team" : "individual";
+    return normalizeMode(localStorage.getItem(CONFIG.modeKey));
   } catch {
     return "individual";
   }
 }
 function saveMode(m) {
   try {
-    localStorage.setItem(CONFIG.modeKey, m);
+    localStorage.setItem(CONFIG.modeKey, normalizeMode(m));
+  } catch {
+    /* ignore */
+  }
+}
+function loadNetwork() {
+  try {
+    return normalizeNetwork(localStorage.getItem(CONFIG.networkKey));
+  } catch {
+    return "online";
+  }
+}
+function saveNetwork(n) {
+  try {
+    localStorage.setItem(CONFIG.networkKey, normalizeNetwork(n));
   } catch {
     /* ignore */
   }
@@ -270,9 +297,62 @@ function syncLbCollapsedUI() {
 }
 
 function syncModeUI() {
-  document.querySelectorAll(".mode-btn").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.getAttribute("data-mode") === selectedMode);
+  document.querySelectorAll(".mode-btn[data-mode]").forEach((btn) => {
+    const on = btn.getAttribute("data-mode") === selectedMode;
+    btn.classList.toggle("is-active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
   });
+}
+
+function syncPlayingLine() {
+  if (!playingLine) return;
+  const offline = !shouldShowPlayingCount(selectedNetwork);
+  playingLine.classList.toggle("is-offline", offline);
+  playingLine.classList.remove("hidden");
+  playingLine.textContent = lobbyStatusLabel(selectedNetwork, onlinePresenceCount);
+}
+
+function syncNetworkUI() {
+  document.querySelectorAll(".mode-btn[data-network]").forEach((btn) => {
+    const on = btn.getAttribute("data-network") === selectedNetwork;
+    btn.classList.toggle("is-active", on);
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  syncPlayingLine();
+}
+
+function applyPresenceForLobby() {
+  if (shouldConnectOnline(selectedNetwork) && !document.hidden) {
+    startOnlinePresence((n) => {
+      onlinePresenceCount = Number(n) || 0;
+      syncPlayingLine();
+      if (!mpActive && !game.running) updateNetStatus();
+    });
+  } else {
+    stopOnlinePresence();
+    onlinePresenceCount = 0;
+    syncPlayingLine();
+  }
+  updateNetStatus();
+}
+
+function showConnectNotice(text) {
+  if (!connectNoticeEl) return;
+  connectNoticeEl.textContent = text;
+  connectNoticeEl.classList.remove("hidden");
+  clearTimeout(connectNoticeTimer);
+  connectNoticeTimer = setTimeout(() => {
+    connectNoticeTimer = 0;
+    connectNoticeEl.classList.add("hidden");
+    connectNoticeEl.textContent = "";
+  }, 3200);
+}
+
+function hideConnectNotice() {
+  clearTimeout(connectNoticeTimer);
+  connectNoticeTimer = 0;
+  connectNoticeEl?.classList.add("hidden");
+  if (connectNoticeEl) connectNoticeEl.textContent = "";
 }
 
 function refreshCoinsUI() {
@@ -388,7 +468,9 @@ function showTitle() {
   mpActive = false;
   game.multiplayer = false;
   refreshCoinsUI();
-  updateNetStatus();
+  hideConnectNotice();
+  syncNetworkUI();
+  applyPresenceForLobby();
   showLobbyTip(true);
   startLobbyDemo();
 }
@@ -483,8 +565,9 @@ function updateNetStatus() {
   if (!netStatusEl) return;
   if (mpActive && mp?.isHost) netStatusEl.textContent = "Live · you are host";
   else if (mpActive) netStatusEl.textContent = "Live · synced";
-  else if (game.running) netStatusEl.textContent = "Offline · solo bots";
-  else netStatusEl.textContent = "Online matchmaking ready";
+  else if (game.running && !lobbyDemo) netStatusEl.textContent = "Offline · solo bots";
+  else if (shouldConnectOnline(selectedNetwork)) netStatusEl.textContent = "Online matchmaking ready";
+  else netStatusEl.textContent = "Offline · solo bots";
 }
 
 let _paletteTick = 0;
@@ -716,14 +799,16 @@ async function play() {
   saveNick(nick);
   if (nickInput) nickInput.value = nick;
   saveMode(selectedMode);
+  saveNetwork(selectedNetwork);
   stopLobbyDemo();
   closeHowto();
+  hideConnectNotice();
 
+  const wantOnline = shouldConnectOnline(selectedNetwork);
   if (btnPlay) {
     btnPlay.disabled = true;
-    btnPlay.textContent = "Connecting…";
+    btnPlay.textContent = wantOnline ? "Connecting…" : "Starting…";
   }
-  setNetStatus("Connecting…");
 
   if (mp) {
     await mp.leave();
@@ -732,6 +817,21 @@ async function play() {
   mpActive = false;
   game.multiplayer = false;
 
+  // Offline: solo bots only — never open Supabase Realtime.
+  if (!wantOnline) {
+    stopOnlinePresence();
+    setNetStatus("Offline · solo bots");
+    game.start(nick, { mode: selectedMode });
+    refreshPalette({ applyCosmetics: true });
+    enterArena();
+    if (btnPlay) {
+      btnPlay.disabled = false;
+      btnPlay.textContent = "Play";
+    }
+    return;
+  }
+
+  setNetStatus("Connecting…");
   mp = new MultiplayerSession(game, {
     onStatus: (s) => {
       if (s === "host") setNetStatus("Live · you are host");
@@ -754,6 +854,7 @@ async function play() {
     joined = false;
   }
 
+  let fellBackOffline = false;
   if (joined) {
     mpActive = true;
     game.multiplayer = true;
@@ -767,6 +868,7 @@ async function play() {
       game.multiplayer = false;
       game.start(nick, { mode: selectedMode });
       setNetStatus("Offline · solo bots");
+      fellBackOffline = true;
     }
     // Ask host for a fresh snap
     mp?.channel?.send({
@@ -781,10 +883,12 @@ async function play() {
     game.multiplayer = false;
     game.start(nick, { mode: selectedMode });
     setNetStatus("Offline · solo bots");
+    fellBackOffline = true;
   }
 
   refreshPalette({ applyCosmetics: !mpActive || !!mp?.isHost });
   enterArena();
+  if (fellBackOffline) showConnectNotice(CONNECT_FAIL_NOTICE);
   if (btnPlay) {
     btnPlay.disabled = false;
     btnPlay.textContent = "Play";
@@ -1234,10 +1338,20 @@ gearBarEl?.addEventListener("click", (e) => {
   syncGearBar();
 });
 
-document.querySelectorAll(".mode-btn").forEach((btn) => {
+document.querySelectorAll(".mode-btn[data-mode]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    selectedMode = btn.getAttribute("data-mode") === "team" ? "team" : "individual";
+    selectedMode = normalizeMode(btn.getAttribute("data-mode"));
+    saveMode(selectedMode);
     syncModeUI();
+  });
+});
+
+document.querySelectorAll(".mode-btn[data-network]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedNetwork = normalizeNetwork(btn.getAttribute("data-network"));
+    saveNetwork(selectedNetwork);
+    syncNetworkUI();
+    applyPresenceForLobby();
   });
 });
 
@@ -1290,11 +1404,7 @@ document.addEventListener("visibilitychange", () => {
     if (lobbyDemo) {
       lobbyDemoPaused = prefersReducedMotion();
     }
-    startOnlinePresence((n) => {
-      if (onlineCountEl) onlineCountEl.textContent = String(n);
-      if (!mpActive && !game.running) updateNetStatus();
-    });
-    updateNetStatus();
+    applyPresenceForLobby();
   }
 });
 
@@ -1307,12 +1417,9 @@ btnHowtoClose?.addEventListener("click", () => closeHowto());
 nickInput.value = loadNick();
 syncLbCollapsedUI();
 syncModeUI();
+syncNetworkUI();
 applyDevCoinGrant();
 refreshCoinsUI();
 onResize();
 showTitle();
-startOnlinePresence((n) => {
-  if (onlineCountEl) onlineCountEl.textContent = String(n);
-  if (!mpActive && !game.running) updateNetStatus();
-});
 raf = requestAnimationFrame(frame);
