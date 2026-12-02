@@ -24,6 +24,8 @@ export class Player {
     this.persona = skin.persona || "claimer";
     this.team = opts.team || null;
     this.name = formatDisplayName(this.baseName, this.isBot);
+    /** @type {string|null} multiplayer peer id */
+    this.netPeerId = opts.netPeerId || null;
 
     this.x = spawn.x;
     this.y = spawn.y;

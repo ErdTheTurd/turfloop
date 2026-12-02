@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/gameplay.test.mjs",
+    "test": "node --test tests/gameplay.test.mjs tests/net-codec.test.mjs",
     "start": "python3 -m http.server 8765"
   }
 }

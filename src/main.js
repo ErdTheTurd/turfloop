@@ -28,6 +28,9 @@ import {
   saveLoadout,
   loadoutSlotCount,
 } from "./economy.js";
+import { startOnlinePresence } from "./net/online.js";
+import { MultiplayerSession } from "./net/session.js";
+import { dirName } from "./net/codec.js";
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game"));
 const minimap = /** @type {HTMLCanvasElement} */ (document.getElementById("minimap"));
@@ -65,10 +68,15 @@ const tipOverlay = document.getElementById("tip-overlay");
 const tipTitle = document.getElementById("tip-title");
 const tipBody = document.getElementById("tip-body");
 const btnTipOk = document.getElementById("btn-tip-ok");
+const onlineCountEl = document.getElementById("online-count");
+const netStatusEl = document.getElementById("net-status");
 
 const game = new Game();
 const renderer = new Renderer(canvas);
 const fillById = new Map();
+/** @type {MultiplayerSession | null} */
+let mp = null;
+let mpActive = false;
 
 let selectedMode = loadMode();
 let shopTab = "cosmetics";
@@ -86,15 +94,35 @@ let prevBoosting = false;
 let prevInvLen = 0;
 let prevFlying = false;
 
+function netSend(partial) {
+  if (mpActive && mp && !mp.isHost) {
+    mp.sendInput(partial);
+    return true;
+  }
+  return false;
+}
+
 const input = new Input({
-  onDir: (dir) => game.setHumanDir(dir),
-  onBoost: (on) => game.setHumanBoost(on),
+  onDir: (dir) => {
+    game.setHumanDir(dir);
+    netSend({ dir: dirName(dir), boost: !!game.human?.wantBoost });
+  },
+  onBoost: (on) => {
+    game.setHumanBoost(on);
+    netSend({ dir: dirName(game.human?.dir), boost: !!on });
+  },
   onInventory: (slot) => {
-    game.activateInventorySlot(slot);
+    if (netSend({ slot, dir: dirName(game.human?.dir), boost: !!game.human?.wantBoost })) {
+      /* host applies via broadcast; client waits for snap */
+    } else {
+      game.activateInventorySlot(slot);
+    }
     syncInventory();
   },
   onHeli: () => {
-    game.toggleHelicopter();
+    if (!netSend({ heli: true, dir: dirName(game.human?.dir) })) {
+      game.toggleHelicopter();
+    }
     syncMeters();
   },
   onAimClick: (cx, cy) => {
@@ -104,9 +132,13 @@ const input = new Input({
       return;
     }
     const cell = renderer.screenToCell(cx, cy);
-    if (game.teleportPicker) game.confirmTeleport(cell.x, cell.y);
-    else if (game.placeMode) {
-      game.confirmPlace(cell.x, cell.y);
+    if (game.teleportPicker) {
+      if (!netSend({ tp: [cell.x, cell.y] })) game.confirmTeleport(cell.x, cell.y);
+    } else if (game.placeMode) {
+      const kind = game.placeMode.kind;
+      if (!netSend({ place: kind, placeAt: [cell.x, cell.y] })) {
+        game.confirmPlace(cell.x, cell.y);
+      }
       syncGearBar();
     }
   },
@@ -187,7 +219,7 @@ function applyCosmetics(skin) {
 }
 
 function showTitle() {
-  showingOver = true;
+  showingOver = false;
   overlay?.classList.remove("hidden");
   screenTitle?.classList.remove("hidden");
   screenOver?.classList.add("hidden");
@@ -195,7 +227,38 @@ function showTitle() {
   hud?.classList.add("hidden");
   input.setEnabled(false);
   game.running = false;
+  if (mp) {
+    mp.leave();
+    mp = null;
+  }
+  mpActive = false;
+  game.multiplayer = false;
   refreshCoinsUI();
+  updateNetStatus();
+}
+
+function setNetStatus(text) {
+  if (netStatusEl) netStatusEl.textContent = text;
+}
+
+function updateNetStatus() {
+  if (!netStatusEl) return;
+  if (mpActive && mp?.isHost) netStatusEl.textContent = "Live · you are host";
+  else if (mpActive) netStatusEl.textContent = "Live · synced";
+  else if (game.running) netStatusEl.textContent = "Offline · solo bots";
+  else netStatusEl.textContent = "Online matchmaking ready";
+}
+
+let _paletteTick = 0;
+function refreshPaletteSparse() {
+  if ((++_paletteTick & 7) !== 0) return;
+  for (const p of game.players) {
+    if (!fillById.has(p.territoryId)) {
+      fillById.set(p.territoryId, p.skin.fill);
+      renderer.setPalette(fillById, game.players);
+      renderer.terrainDirty = true;
+    }
+  }
 }
 
 function showShop() {
@@ -289,19 +352,14 @@ function renderShop() {
   }
 }
 
-function play() {
-  const nick = (nickInput?.value || "You").trim().slice(0, 12) || "You";
-  saveNick(nick);
-  if (nickInput) nickInput.value = nick;
-  saveMode(selectedMode);
-
+function refreshPalette(opts = {}) {
   fillById.clear();
-  game.start(nick, { mode: selectedMode });
   for (const p of game.players) {
-    if (p.isHuman) applyCosmetics(p.skin);
+    // Cosmetics only when requested (solo / first host spawn) — never on every
+    // host-migration refresh, or mid-match skin/trail colors get wiped.
+    if (opts.applyCosmetics && p.isHuman && p === game.human) applyCosmetics(p.skin);
     if (game.mode === "team" && p.team) {
       const t = TEAM[p.team];
-      // Team identity wins over personal cosmetics so land/head/trail match
       p.skin.fill = t.fill;
       p.skin.trail = t.trail;
       p.skin.head = t.head;
@@ -312,7 +370,9 @@ function play() {
     }
   }
   renderer.setPalette(fillById, game.players);
+}
 
+function enterArena() {
   overlay?.classList.add("hidden");
   screenOver?.classList.add("hidden");
   screenShop?.classList.add("hidden");
@@ -332,7 +392,7 @@ function play() {
   }
   hintTimer = 4200;
   syncLbCollapsedUI();
-  updateLeaderboard(true);
+  updateLeaderboard();
   tipQueue = [];
   activeTip = null;
   hideTip();
@@ -345,6 +405,89 @@ function play() {
   prevFlying = false;
   queueTip("tutorial");
   if (ups.helicopter > 0) queueTip("heli");
+  updateNetStatus();
+}
+
+async function play() {
+  const nick = (nickInput?.value || "You").trim().slice(0, 12) || "You";
+  saveNick(nick);
+  if (nickInput) nickInput.value = nick;
+  saveMode(selectedMode);
+
+  if (btnPlay) {
+    btnPlay.disabled = true;
+    btnPlay.textContent = "Connecting…";
+  }
+  setNetStatus("Connecting…");
+
+  if (mp) {
+    await mp.leave();
+    mp = null;
+  }
+  mpActive = false;
+  game.multiplayer = false;
+
+  mp = new MultiplayerSession(game, {
+    onStatus: (s) => {
+      if (s === "host") setNetStatus("Live · you are host");
+      else if (s === "client") setNetStatus("Live · synced");
+      else if (s === "connecting") setNetStatus("Connecting…");
+      else if (s === "offline") setNetStatus("Offline · solo bots");
+      else updateNetStatus();
+    },
+    onHostChange: () => {
+      refreshPalette();
+      renderer.terrainDirty = true;
+    },
+  });
+
+  let joined = false;
+  try {
+    joined = await mp.join({ nick, mode: selectedMode });
+  } catch (err) {
+    console.warn("[turfloop] join failed", err);
+    joined = false;
+  }
+
+  if (joined) {
+    mpActive = true;
+    game.multiplayer = true;
+    if (mp.isHost) {
+      // Host already bootstrapped inside join
+    } else if (!game.players.length) {
+      // Should have snapshot; if empty, solo fallback
+      await mp.leave();
+      mp = null;
+      mpActive = false;
+      game.multiplayer = false;
+      game.start(nick, { mode: selectedMode });
+      setNetStatus("Offline · solo bots");
+    }
+    // Ask host for a fresh snap
+    mp?.channel?.send({
+      type: "broadcast",
+      event: "hello",
+      payload: { peerId: mp.peerId, nick },
+    });
+  } else {
+    await mp.leave();
+    mp = null;
+    mpActive = false;
+    game.multiplayer = false;
+    game.start(nick, { mode: selectedMode });
+    setNetStatus("Offline · solo bots");
+  }
+
+  refreshPalette({ applyCosmetics: !mpActive || !!mp?.isHost });
+  enterArena();
+  if (btnPlay) {
+    btnPlay.disabled = false;
+    btnPlay.textContent = "Play";
+  }
+  if (btnAgain) {
+    btnAgain.disabled = false;
+    btnAgain.textContent = "Play again";
+  }
 }
 
 function showOver() {
@@ -533,8 +676,22 @@ function frame(ts) {
   const dt = Math.min(50, ts - last);
   last = ts;
 
-  if (!activeTip && (game.running || (!game.over && game.players.length))) {
-    game.update(dt);
+  if (mpActive && mp) mp.update(dt);
+
+  if (!activeTip) {
+    if (mpActive && mp && !mp.isHost) {
+      // Client: host drives sim; only animate effects locally
+      game.effects.update(dt / 1000);
+      if (game._terrainDirty) {
+        renderer.terrainDirty = true;
+        game._terrainDirty = false;
+      }
+      if (game.players.length) refreshPaletteSparse();
+    } else if (game.running || (!game.over && game.players.length)) {
+      game.update(dt);
+    } else if (game.players.length) {
+      game.effects.update(dt / 1000);
+    }
   } else if (game.players.length) {
     game.effects.update(dt / 1000);
   }
@@ -626,7 +783,9 @@ inventoryEl?.addEventListener("click", (e) => {
   const btn = e.target instanceof HTMLElement ? e.target.closest(".inv-slot") : null;
   if (!btn) return;
   const slot = parseInt(btn.getAttribute("data-slot") || "-1", 10);
-  game.activateInventorySlot(slot);
+  if (!netSend({ slot, dir: dirName(game.human?.dir), boost: !!game.human?.wantBoost })) {
+    game.activateInventorySlot(slot);
+  }
   syncInventory();
 });
 
@@ -706,6 +865,10 @@ syncModeUI();
 refreshCoinsUI();
 onResize();
 showTitle();
+startOnlinePresence((n) => {
+  if (onlineCountEl) onlineCountEl.textContent = String(n);
+  if (!mpActive && !game.running) updateNetStatus();
+});
 raf = requestAnimationFrame(frame);
 
 game.grid.clear();
