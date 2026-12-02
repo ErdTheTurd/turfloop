@@ -596,7 +596,8 @@ function showTip(id) {
   if (tipTitle) tipTitle.textContent = copy.title;
   if (tipBody) tipBody.textContent = copy.body;
   tipOverlay.classList.remove("hidden");
-  input.setEnabled(false);
+  // Solo: pause input. Multiplayer: keep steering — don't stall the room.
+  if (!mpActive) input.setEnabled(false);
 }
 
 function hideTip() {
@@ -678,7 +679,9 @@ function frame(ts) {
 
   if (mpActive && mp) mp.update(dt);
 
-  if (!activeTip) {
+  // In multiplayer, tips must NOT pause the shared sim (host ticks for everyone).
+  const tipPausesSim = !!(activeTip && !mpActive);
+  if (!tipPausesSim) {
     if (mpActive && mp && !mp.isHost) {
       // Client: host drives sim; only animate effects locally
       game.effects.update(dt / 1000);
