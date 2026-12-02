@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#2a3340" />
+  <meta name="description" content="Turfloop — claim loops, cut trails, own the grid." />
+  <title>Turfloop</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700;800&family=Source+Sans+3:wght@400;600;700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%232a3340'/%3E%3Cpath d='M8 22V10h6.5c2.6 0 4.2 1.4 4.2 3.5 0 1.4-.7 2.5-1.9 3l2.4 5.5h-3.2l-2.1-5H11v5H8zm3-7.5h3.1c1.1 0 1.7-.5 1.7-1.4s-.6-1.4-1.7-1.4H11v2.8z' fill='%2358c27d'/%3E%3C/svg%3E" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="game" aria-label="Turfloop arena"></canvas>
+
+    <div id="hud" class="hidden" aria-live="polite">
+      <div class="hud-top">
+        <div class="brand-mark" aria-label="Turfloop"><span class="brand-tile" aria-hidden="true"></span>Turfloop</div>
+        <div class="hud-right">
+          <canvas id="minimap" width="132" height="132" aria-label="Minimap"></canvas>
+          <div class="lb-wrap">
+            <button type="button" id="lb-toggle" class="lb-toggle" aria-expanded="false" aria-controls="leaderboard" title="Toggle standings">
+              <span class="lb-toggle-label">Standings</span>
+              <span class="lb-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="leaderboard" class="leaderboard is-collapsed"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-meters">
+        <div class="boost-meter" title="Boost (Space)">
+          <span class="meter-label">Boost</span>
+          <div class="meter-track"><div id="boost-fill" class="meter-fill"></div></div>
+        </div>
+        <div id="status-pills" class="status-pills"></div>
+      </div>
+
+      <div id="gear-bar" class="gear-bar" aria-label="Deployable gear"></div>
+      <div id="inventory" class="inventory" aria-label="Power-up inventory"></div>
+
+      <div class="hud-hint" id="hud-hint">Arrows / WASD to steer · Space to boost</div>
+      <div id="edge-warn" class="edge-warn hidden">Arena edge</div>
+      <div id="freeze-banner" class="freeze-banner hidden">Get ready</div>
+      <div id="teleport-banner" class="freeze-banner hidden">Choose teleport</div>
+      <div id="place-banner" class="freeze-banner hidden">Tap to place</div>
+    </div>
+
+    <div id="touch-zone" class="hidden" aria-hidden="true">
+      <div id="stick-base">
+        <div id="stick-knob"></div>
+      </div>
+    </div>
+    <button type="button" id="btn-heli" class="heli-btn hidden" aria-label="Helicopter">HELI</button>
+    <button type="button" id="btn-boost" class="boost-btn hidden" aria-label="Boost">BOOST</button>
+
+    <div id="overlay" class="overlay">
+      <section id="screen-title" class="panel panel-title">
+        <p class="eyebrow">Territory claiming</p>
+        <h1 class="logo">Turfloop</h1>
+        <p class="tagline">Leave your land. Draw a loop. Take the turf.</p>
+        <label class="nick-field">
+          <span>Nickname</span>
+          <input id="nickname" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="You" />
+        </label>
+        <div class="mode-row" role="group" aria-label="Game mode">
+          <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual">Individual</button>
+          <button type="button" class="mode-btn" data-mode="team" id="mode-team">Team</button>
+        </div>
+        <div class="actions">
+          <button type="button" id="btn-play" class="btn btn-primary">Play</button>
+          <button type="button" id="btn-shop" class="btn btn-ghost">Shop</button>
+        </div>
+        <p class="coin-line">Coins: <strong id="coin-count">0</strong></p>
+        <ul class="how">
+          <li>Hold Space (or BOOST) for a fast, wide trail — claims stay thin.</li>
+          <li>Pick up power-ups and activate them with 1–5 (or tap slots).</li>
+          <li>Score is the share of the map you (or your team) own.</li>
+        </ul>
+      </section>
+
+      <section id="screen-shop" class="panel panel-shop hidden">
+        <p class="eyebrow">Local coins only</p>
+        <h2>Shop</h2>
+        <p class="tagline">Spend coins earned in rounds. No real-money purchases.</p>
+        <p class="coin-line">Balance: <strong id="shop-coins">0</strong></p>
+        <div class="shop-tabs" role="tablist">
+          <button type="button" class="shop-tab is-active" data-tab="cosmetics">Looks</button>
+          <button type="button" class="shop-tab" data-tab="gear">Gear</button>
+          <button type="button" class="shop-tab" data-tab="upgrades">Upgrades</button>
+          <button type="button" class="shop-tab" data-tab="loadout">Loadout</button>
+        </div>
+        <div id="shop-list" class="shop-list"></div>
+        <div class="actions">
+          <button type="button" id="btn-shop-back" class="btn btn-ghost">Back</button>
+        </div>
+      </section>
+
+      <section id="screen-over" class="panel panel-over hidden">
+        <p class="eyebrow">Round over</p>
+        <h2 id="over-title">Knocked out</h2>
+        <p id="over-sub" class="tagline"></p>
+        <div id="over-stats" class="over-stats"></div>
+        <p class="coin-line">Coins earned: <strong id="over-coins">0</strong></p>
+        <div class="actions">
+          <button type="button" id="btn-again" class="btn btn-primary">Play again</button>
+          <button type="button" id="btn-menu" class="btn btn-ghost">Menu</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
