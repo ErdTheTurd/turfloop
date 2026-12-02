@@ -20,8 +20,8 @@ export const NET = {
   inputHeartbeatMs: 500,
   /** Give up joining and fall back to solo */
   joinTimeoutMs: 4500,
-  /** Host silence before clients elect a successor */
-  hostTimeoutMs: 3500,
+  /** Host silence before clients skip that peer and elect a successor */
+  hostTimeoutMs: 2800,
 };
 
 export function onlineChannel() {
