@@ -78,6 +78,10 @@ export class Game {
     this.multiplayer = false;
     /** @type {Map<number, number>} lives remaining per player id (MP humans) */
     this.livesLeft = new Map();
+    /** Local human out of lives in MP — spectate while the round continues. */
+    this.localOut = false;
+    /** Timestamp when localOut started (freezes coin time). */
+    this.localOutAt = 0;
   }
 
   /**
@@ -104,6 +108,8 @@ export class Game {
     this.overKind = "";
     this.coinsEarned = 0;
     this.livesLeft = new Map();
+    this.localOut = false;
+    this.localOutAt = 0;
     this.seed = opts.seed != null ? opts.seed | 0 : (Math.random() * 1e9) | 0;
     this.rng = mulberry32(this.seed);
     this.freezeTicks = opts.freezeTicks != null ? opts.freezeTicks : CONFIG.roundFreezeTicks;
@@ -185,11 +191,35 @@ export class Game {
     this._resetLives();
   }
 
+  /** Local or remote human seat — never bots. */
+  isLifeParticipant(p) {
+    return !!p && (p.controller === "human" || p.controller === "remote");
+  }
+
   _resetLives() {
     this.livesLeft = new Map();
-    for (const p of this.players) {
-      if (p.isHuman) this.livesLeft.set(p.id, Math.max(1, CONFIG.humanLives | 0));
+    for (const p of this.players) this._ensureLives(p);
+  }
+
+  _ensureLives(p) {
+    if (!this.isLifeParticipant(p)) return;
+    if (!this.livesLeft.has(p.id)) {
+      this.livesLeft.set(p.id, Math.max(1, CONFIG.humanLives | 0));
     }
+  }
+
+  /** Any local/remote human still alive or waiting to respawn. */
+  _humansStillInRound() {
+    return this.players.some((p) => this.isLifeParticipant(p) && (p.alive || p.respawnAt));
+  }
+
+  /** Local player eliminated — show coin summary while host round continues. */
+  markLocalOut(detail) {
+    if (this.localOut) return;
+    this.localOut = true;
+    this.localOutAt = this.nowMs();
+    this.overKind = "knockout";
+    this.overReason = detail || "Out of lives.";
   }
 
   _spawnAway(used, radius, preferCenter = false) {
@@ -1042,18 +1072,18 @@ export class Game {
       return;
     }
 
-    if (victim.isHuman && this.multiplayer) {
+    if (this.multiplayer && this.isLifeParticipant(victim)) {
+      this._ensureLives(victim);
       const left = Math.max(0, (this.livesLeft.get(victim.id) ?? CONFIG.humanLives) - 1);
       this.livesLeft.set(victim.id, left);
       if (left <= 0) {
         victim.respawnAt = 0;
-        // Local human out of lives → end their match so coins always award.
+        // Local human out → spectate + coin summary; round stays host-authoritative.
         if (victim === this.human) {
-          this.endRound("knockout", reasonLabel(reason, killer));
-          return;
+          this.markLocalOut(reasonLabel(reason, killer));
         }
-        // Other humans stay dead; if none remain alive or pending respawn, wrap up.
-        if (!this.players.some((p) => p.isHuman && (p.alive || p.respawnAt))) {
+        // Round ends only when no local/remote humans remain in play.
+        if (!this._humansStillInRound()) {
           this.endRound("knockout", "All players eliminated.");
         }
         return;
@@ -1093,8 +1123,13 @@ export class Game {
     this.over = true;
     this.running = false;
     this.endedAt = this.nowMs();
-    this.overReason = detail;
-    this.overKind = kind;
+    // Preserve local-out knockout copy unless the round ends on timer/victory.
+    if (!this.localOut || kind === "timeup" || kind === "victory") {
+      this.overKind = kind;
+      this.overReason = detail;
+    } else if (detail) {
+      this.overReason = detail;
+    }
     this.teleportPicker = null;
   }
 
@@ -1139,7 +1174,7 @@ export class Game {
   }
 
   elapsedMs() {
-    const end = this.endedAt || this.nowMs();
+    const end = this.endedAt || (this.localOut ? this.localOutAt : 0) || this.nowMs();
     return Math.max(0, end - this.startedAt);
   }
 
@@ -1154,9 +1189,7 @@ export class Game {
     p.baseName = p.baseName || p.name;
     p.name = formatDisplayName(p.baseName, false);
     this.human = p;
-    if (!this.livesLeft.has(p.id)) {
-      this.livesLeft.set(p.id, Math.max(1, CONFIG.humanLives | 0));
-    }
+    this._ensureLives(p);
   }
 
   _netRemovePlayer(p) {
@@ -1230,6 +1263,7 @@ export class Game {
     bot.skin = { ...bot.skin, name: nick, fill: pal.fill, trail: pal.trail, head: pal.head, isHuman: false };
     bot.graceTicks = CONFIG.spawnGraceTicks + CONFIG.humanGraceBonus;
     bot.clearTrail();
+    this._ensureLives(bot);
     return bot;
   }
 
@@ -1271,6 +1305,7 @@ export class Game {
     this.grid.paintBlock(spawn.x, spawn.y, radius, p.territoryId);
     p.cellsOwned = this.grid.countOwner(p.territoryId);
     this.players.push(p);
+    this._ensureLives(p);
     return p;
   }
 

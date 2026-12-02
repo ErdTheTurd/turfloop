@@ -686,10 +686,22 @@ function showOver() {
 
   const victory = game.overKind === "victory";
   const timeup = game.overKind === "timeup";
+  const spectating = game.localOut && !game.over;
   if (overTitle) {
-    overTitle.textContent = victory ? "Grid claimed" : timeup ? "Time's up" : "Knocked out";
+    overTitle.textContent = victory
+      ? "Grid claimed"
+      : timeup
+        ? "Time's up"
+        : spectating
+          ? "Eliminated"
+          : "Knocked out";
   }
-  if (overSub) overSub.textContent = game.overReason || "";
+  if (overSub) {
+    const detail = game.overReason || "";
+    overSub.textContent = spectating
+      ? `${detail}${detail ? " — " : ""}Spectating until the round ends.`
+      : detail;
+  }
 
   const pct = game.human ? ((game.human.cellsOwned / game.totalCells) * 100).toFixed(1) : "0.0";
   const peak = game.humanPeakPct.toFixed(1);
@@ -873,7 +885,7 @@ function frame(ts) {
     }
   }
 
-  if (game.over && !showingOver) showOver();
+  if ((game.over || game.localOut) && !showingOver) showOver();
   if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
 
   const edgeDist = game.humanEdgeDistance();

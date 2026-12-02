@@ -506,6 +506,72 @@ describe("round end", () => {
     assert.equal(g.over, true);
     assert.equal(g.overKind, "knockout");
   });
+
+  it("applies the 3-life limit to remote humans, not bots", () => {
+    const g = new Game();
+    g.start("Host", { seed: 5, botCount: 1, freezeTicks: 0, skipStructures: true });
+    g.multiplayer = true;
+    g._resetLives();
+    const remote = g._netAdoptBotAsRemote("peer-r1", "Remote");
+    assert.ok(remote);
+    assert.equal(remote.controller, "remote");
+    assert.equal(g.isLifeParticipant(remote), true);
+    assert.equal(g.livesLeft.get(remote.id), CONFIG.humanLives);
+
+    for (let i = 0; i < CONFIG.humanLives; i++) {
+      remote.alive = true;
+      remote.respawnAt = 0;
+      g.kill(remote, null, "self");
+      if (i < CONFIG.humanLives - 1) {
+        assert.ok(remote.respawnAt > 0, `remote should respawn after death ${i + 1}`);
+        assert.equal(g.over, false);
+      } else {
+        assert.equal(remote.respawnAt, 0, "remote final death has no respawn");
+        assert.equal(g.livesLeft.get(remote.id), 0);
+      }
+    }
+
+    // Bots keep unlimited respawns.
+    const bot = g._netAddBot();
+    assert.equal(g.isLifeParticipant(bot), false);
+    bot.alive = true;
+    g.kill(bot, null, "self");
+    assert.ok(bot.respawnAt > 0);
+    assert.equal(g.livesLeft.has(bot.id), false);
+  });
+
+  it("lets the local human spectate after final MP death while others still have lives", () => {
+    const g = new Game();
+    g.start("Host", { seed: 6, botCount: 0, freezeTicks: 0, skipStructures: true });
+    g.multiplayer = true;
+    g._resetLives();
+    const remote = g._netAddRemoteHuman("peer-r2", "Remote");
+    assert.ok(remote);
+    assert.equal(g.livesLeft.get(remote.id), CONFIG.humanLives);
+
+    for (let i = 0; i < CONFIG.humanLives; i++) {
+      g.human.alive = true;
+      g.human.respawnAt = 0;
+      g.kill(g.human, null, "self");
+    }
+
+    assert.equal(g.localOut, true);
+    assert.equal(g.over, false);
+    assert.equal(g.running, true);
+    assert.equal(g.human.respawnAt, 0);
+    assert.equal(g.livesLeft.get(g.human.id), 0);
+    assert.equal(remote.alive, true);
+
+    // Round ends only once no humans with lives remain.
+    for (let i = 0; i < CONFIG.humanLives; i++) {
+      remote.alive = true;
+      remote.respawnAt = 0;
+      g.kill(remote, null, "self");
+    }
+    assert.equal(g.over, true);
+    assert.equal(g.overKind, "knockout");
+    assert.equal(g.running, false);
+  });
 });
 
 describe("tips storage", () => {
