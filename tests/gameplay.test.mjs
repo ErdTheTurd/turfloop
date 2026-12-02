@@ -486,6 +486,28 @@ describe("turret telegraph", () => {
   });
 });
 
+describe("round end", () => {
+  it("ends on the round timer so coins can award", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 3, botCount: 0, freezeTicks: 0, skipStructures: true });
+    assert.equal(g.over, false);
+    g.startedAt = g.nowMs() - CONFIG.roundMs - 1;
+    g.update(16);
+    assert.equal(g.over, true);
+    assert.equal(g.overKind, "timeup");
+    assert.equal(g.running, false);
+  });
+
+  it("ends solo on human death (no infinite respawn)", () => {
+    const g = new Game();
+    g.start("Tester", { seed: 4, botCount: 0, freezeTicks: 0, skipStructures: true });
+    g.multiplayer = false;
+    g.kill(g.human, null, "self");
+    assert.equal(g.over, true);
+    assert.equal(g.overKind, "knockout");
+  });
+});
+
 describe("tips storage", () => {
   it("remembers dismissed tip ids", async () => {
     const tips = await import("../src/tips.js");

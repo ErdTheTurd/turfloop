@@ -74,8 +74,10 @@ export class Game {
     /** Human upgrades snapshot for the round */
     this.upgrades = loadUpgrades();
     this.detectorRange = 0;
-    /** When true, humans respawn instead of ending the whole room */
+    /** When true, humans respawn (limited lives) instead of ending on first death */
     this.multiplayer = false;
+    /** @type {Map<number, number>} lives remaining per player id (MP humans) */
+    this.livesLeft = new Map();
   }
 
   /**
@@ -101,6 +103,7 @@ export class Game {
     this.humanPeakPct = 0;
     this.overKind = "";
     this.coinsEarned = 0;
+    this.livesLeft = new Map();
     this.seed = opts.seed != null ? opts.seed | 0 : (Math.random() * 1e9) | 0;
     this.rng = mulberry32(this.seed);
     this.freezeTicks = opts.freezeTicks != null ? opts.freezeTicks : CONFIG.roundFreezeTicks;
@@ -177,6 +180,15 @@ export class Game {
 
     if (!opts.skipStructures) {
       this.structures = spawnNeutralTurrets(this.grid, this.rng, CONFIG.neutralTurretCount);
+    }
+
+    this._resetLives();
+  }
+
+  _resetLives() {
+    this.livesLeft = new Map();
+    for (const p of this.players) {
+      if (p.isHuman) this.livesLeft.set(p.id, Math.max(1, CONFIG.humanLives | 0));
     }
   }
 
@@ -472,6 +484,11 @@ export class Game {
     if (!this.running) return;
     this.effects.update(dtMs / 1000);
     if (this.over) {
+      this.advanceVisuals(dtMs);
+      return;
+    }
+    if (CONFIG.roundMs > 0 && this.elapsedMs() >= CONFIG.roundMs) {
+      this.endRound("timeup", "Time's up — round over.");
       this.advanceVisuals(dtMs);
       return;
     }
@@ -1019,10 +1036,30 @@ export class Game {
       this.effects.scorePop(victim.x, victim.y, "CUT", killer.skin.trail);
     }
 
+    // Solo: first human death ends the round (reliable coin-award screen).
     if (victim.isHuman && !this.multiplayer) {
       this.endRound("knockout", reasonLabel(reason, killer));
       return;
     }
+
+    if (victim.isHuman && this.multiplayer) {
+      const left = Math.max(0, (this.livesLeft.get(victim.id) ?? CONFIG.humanLives) - 1);
+      this.livesLeft.set(victim.id, left);
+      if (left <= 0) {
+        victim.respawnAt = 0;
+        // Local human out of lives → end their match so coins always award.
+        if (victim === this.human) {
+          this.endRound("knockout", reasonLabel(reason, killer));
+          return;
+        }
+        // Other humans stay dead; if none remain alive or pending respawn, wrap up.
+        if (!this.players.some((p) => p.isHuman && (p.alive || p.respawnAt))) {
+          this.endRound("knockout", "All players eliminated.");
+        }
+        return;
+      }
+    }
+
     victim.respawnAt = this.nowMs() + CONFIG.respawnDelayMs + this.rng() * 400;
   }
 
@@ -1117,6 +1154,9 @@ export class Game {
     p.baseName = p.baseName || p.name;
     p.name = formatDisplayName(p.baseName, false);
     this.human = p;
+    if (!this.livesLeft.has(p.id)) {
+      this.livesLeft.set(p.id, Math.max(1, CONFIG.humanLives | 0));
+    }
   }
 
   _netRemovePlayer(p) {
