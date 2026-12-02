@@ -19,17 +19,32 @@
     <div id="hud" class="hidden" aria-live="polite">
       <div class="hud-top">
         <div class="brand-mark" aria-label="Turfloop"><span class="brand-tile" aria-hidden="true"></span>Turfloop</div>
-        <div class="lb-wrap">
-          <button type="button" id="lb-toggle" class="lb-toggle" aria-expanded="false" aria-controls="leaderboard" title="Toggle standings">
-            <span class="lb-toggle-label">Standings</span>
-            <span class="lb-chevron" aria-hidden="true"></span>
-          </button>
-          <div id="leaderboard" class="leaderboard is-collapsed"></div>
+        <div class="hud-right">
+          <canvas id="minimap" width="132" height="132" aria-label="Minimap"></canvas>
+          <div class="lb-wrap">
+            <button type="button" id="lb-toggle" class="lb-toggle" aria-expanded="false" aria-controls="leaderboard" title="Toggle standings">
+              <span class="lb-toggle-label">Standings</span>
+              <span class="lb-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="leaderboard" class="leaderboard is-collapsed"></div>
+          </div>
         </div>
       </div>
-      <div class="hud-hint" id="hud-hint">Arrows / WASD to steer</div>
+
+      <div class="hud-meters">
+        <div class="boost-meter" title="Boost (Space)">
+          <span class="meter-label">Boost</span>
+          <div class="meter-track"><div id="boost-fill" class="meter-fill"></div></div>
+        </div>
+        <div id="status-pills" class="status-pills"></div>
+      </div>
+
+      <div id="inventory" class="inventory" aria-label="Power-up inventory"></div>
+
+      <div class="hud-hint" id="hud-hint">Arrows / WASD to steer · Space to boost</div>
       <div id="edge-warn" class="edge-warn hidden">Arena edge</div>
       <div id="freeze-banner" class="freeze-banner hidden">Get ready</div>
+      <div id="teleport-banner" class="freeze-banner hidden">Choose teleport</div>
     </div>
 
     <div id="touch-zone" class="hidden" aria-hidden="true">
@@ -37,6 +52,7 @@
         <div id="stick-knob"></div>
       </div>
     </div>
+    <button type="button" id="btn-boost" class="boost-btn hidden" aria-label="Boost">BOOST</button>
 
     <div id="overlay" class="overlay">
       <section id="screen-title" class="panel panel-title">
@@ -47,14 +63,31 @@
           <span>Nickname</span>
           <input id="nickname" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="You" />
         </label>
+        <div class="mode-row" role="group" aria-label="Game mode">
+          <button type="button" class="mode-btn is-active" data-mode="individual" id="mode-individual">Individual</button>
+          <button type="button" class="mode-btn" data-mode="team" id="mode-team">Team</button>
+        </div>
         <div class="actions">
           <button type="button" id="btn-play" class="btn btn-primary">Play</button>
+          <button type="button" id="btn-shop" class="btn btn-ghost">Shop</button>
         </div>
+        <p class="coin-line">Coins: <strong id="coin-count">0</strong></p>
         <ul class="how">
-          <li>Draw a trail outside your land, then close the loop to claim everything inside.</li>
-          <li>Touch another trail to knock them out. Protect yours.</li>
-          <li>Score is the share of the map you own.</li>
+          <li>Hold Space (or BOOST) for a fast, wide trail — claims stay thin.</li>
+          <li>Pick up power-ups and activate them with 1–5 (or tap slots).</li>
+          <li>Score is the share of the map you (or your team) own.</li>
         </ul>
+      </section>
+
+      <section id="screen-shop" class="panel panel-shop hidden">
+        <p class="eyebrow">Cosmetics</p>
+        <h2>Shop</h2>
+        <p class="tagline">Spend coins earned in rounds. No real-money purchases.</p>
+        <p class="coin-line">Balance: <strong id="shop-coins">0</strong></p>
+        <div id="shop-list" class="shop-list"></div>
+        <div class="actions">
+          <button type="button" id="btn-shop-back" class="btn btn-ghost">Back</button>
+        </div>
       </section>
 
       <section id="screen-over" class="panel panel-over hidden">
@@ -62,6 +95,7 @@
         <h2 id="over-title">Knocked out</h2>
         <p id="over-sub" class="tagline"></p>
         <div id="over-stats" class="over-stats"></div>
+        <p class="coin-line">Coins earned: <strong id="over-coins">0</strong></p>
         <div class="actions">
           <button type="button" id="btn-again" class="btn btn-primary">Play again</button>
           <button type="button" id="btn-menu" class="btn btn-ghost">Menu</button>

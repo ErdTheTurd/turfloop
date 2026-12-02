@@ -52,8 +52,15 @@ function humanPlayer(players) {
  * @param {import('./player.js').Player[]} players
  * @param {number} tick
  */
-export function chooseBotDir(bot, grid, players, tick) {
-  if (!bot.alive) return bot.dir;
+/**
+ * @param {import('./player.js').Player} bot
+ * @param {import('./grid.js').Grid} grid
+ * @param {import('./player.js').Player[]} players already visibility-filtered
+ * @param {number} tick
+ * @param {import('./game.js').Game} [game]
+ */
+export function chooseBotDir(bot, grid, players, tick, game = null) {
+  if (!bot.alive || bot.frozen) return bot.dir;
   let seed = (tick * 131 + bot.id * 997 + bot.x * 13 + bot.y * 29) | 0;
   const rng = () => {
     seed = (Math.imul(seed ^ (seed >>> 15), seed | 1) + tick) | 0;
@@ -62,6 +69,7 @@ export function chooseBotDir(bot, grid, players, tick) {
   const persona = bot.persona;
   const agg = botAggression(tick);
   const human = humanPlayer(players);
+  void game;
 
   const dangerDir = avoidImmediateDeath(bot, grid, players, rng, human, agg);
   if (dangerDir) return dangerDir;

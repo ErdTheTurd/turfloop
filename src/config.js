@@ -3,29 +3,52 @@
 export const CONFIG = {
   cols: 72,
   rows: 72,
-  tickMs: 76,
-  /** Starter pad radius (human gets humanStartBonus extra). radius 5 → ~2.3% */
+  /** Slower base cadence for strategic play */
+  tickMs: 108,
   startTerritory: 5,
   humanStartBonus: 1,
   botCount: 5,
-  respawnDelayMs: 1200,
+  respawnDelayMs: 1400,
   spawnGraceTicks: 24,
   humanGraceBonus: 8,
   roundFreezeTicks: 22,
   minSpawnSeparation: 26,
-  /** Bots ignore the human until this many ticks after freeze ends */
   botWarmupTicks: 160,
-  /** Extra ticks to ramp from passive → full aggression */
   botRampTicks: 220,
   edgeWarnCells: 5,
-  /** Human gets this many free edge bounces after freeze (opening fairness) */
   humanEdgeForgive: 2,
   cameraLerp: 0.14,
+
+  /** Movement: 1.0 base cells/tick credit; boost multiplies */
+  baseSpeed: 1,
+  boostSpeed: 1.6,
+  boostDrain: 0.012,
+  boostRefill: 0.018,
+  boostTrailWidth: 3,
+
+  inventoryMax: 5,
+  pickupSpawnEveryTicks: 90,
+  pickupMaxOnMap: 8,
+
+  shieldTicks: 66, // ~5s
+  invisMinTicks: 560, // ~1 min
+  invisMaxTicks: 2800, // ~5 min
+  speedBuffTicks: 180,
+  speedBuffMul: 1.35,
+  magnetRing: 1,
+  freezeSlowTicks: 28, // ~3s
+  freezeHardTicks: 93, // ~10s
+  freezeProximity: 3,
+  freezeTrailHits: 3,
+  paintBombRadius: 3,
+  coinKey: "turfloop_coins",
+  cosmeticsKey: "turfloop_cosmetics",
+  equippedKey: "turfloop_equipped",
   nicknameKey: "turfloop_nickname",
   lbCollapsedKey: "turfloop_lb_collapsed",
+  modeKey: "turfloop_mode",
 };
 
-/** Distinct flat player colors — readable on the slate arena. */
 /** @type {PlayerSkin[]} */
 export const SKINS = [
   { id: 1, name: "You", fill: "#349e63", trail: "#6ed49a", head: "#1f7a48", lip: "#246b42", isHuman: true },
@@ -35,6 +58,11 @@ export const SKINS = [
   { id: 5, name: "Teal", fill: "#2f9791", trail: "#5fc4bd", head: "#1e6b66", lip: "#22736e", persona: "defender" },
   { id: 6, name: "Plum", fill: "#915684", trail: "#bd87b0", head: "#683a5e", lip: "#724466", persona: "opportunist" },
 ];
+
+export const TEAM = {
+  red: { id: 1, name: "Red", fill: "#c75245", trail: "#e8897c", head: "#8f3229", lip: "#9a3a30" },
+  blue: { id: 2, name: "Blue", fill: "#3f73ad", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a" },
+};
 
 export const ARENA = {
   empty: "#c9d2db",
@@ -67,9 +95,18 @@ export function prefersReducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-/** 0 = opening passive, 1 = full aggression. */
 export function botAggression(tick) {
   const t = tick - CONFIG.botWarmupTicks;
   if (t <= 0) return 0;
   return Math.min(1, t / CONFIG.botRampTicks);
 }
+
+/** Cosmetics catalog — local coins only, no payments. */
+export const SHOP_ITEMS = [
+  { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48" },
+  { id: "head_gold", kind: "head", name: "Gilded", cost: 40, preview: "#c9a227" },
+  { id: "head_ice", kind: "head", name: "Ice", cost: 55, preview: "#7ec8e3" },
+  { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6ed49a" },
+  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 70, preview: "#7dffb2" },
+  { id: "trail_ember", kind: "trail", name: "Ember", cost: 70, preview: "#ff9a6b" },
+];

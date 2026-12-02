@@ -57,20 +57,36 @@ export class Effects {
    * @param {string} color
    */
   knockout(x, y, color) {
+    this._burst(x, y, color, 14, 40, 140, 0.4);
+  }
+
+  pickupBurst(x, y, color) {
+    this._burst(x, y, color, 10, 20, 90, 0.35);
+  }
+
+  powerActivate(x, y, color) {
+    this._burst(x, y, color, 16, 30, 110, 0.45);
+  }
+
+  teleportBurst(x, y, color) {
+    this._burst(x, y, color, 22, 50, 160, 0.5);
+  }
+
+  _burst(x, y, color, count, sMin, sMax, life) {
     if (this.reduced) return;
-    for (let n = 0; n < 14; n++) {
+    for (let n = 0; n < count; n++) {
       const p = this.bursts[this._burstI++ % this.bursts.length];
       const a = Math.random() * Math.PI * 2;
-      const s = 40 + Math.random() * 120;
+      const s = sMin + Math.random() * (sMax - sMin);
       p.active = true;
       p.x = x + 0.5;
       p.y = y + 0.5;
       p.vx = Math.cos(a) * s;
       p.vy = Math.sin(a) * s;
       p.life = 0;
-      p.max = 0.35 + Math.random() * 0.35;
+      p.max = life + Math.random() * 0.25;
       p.color = color;
-      p.size = 2 + Math.random() * 3;
+      p.size = 2 + Math.random() * 3.5;
     }
   }
 

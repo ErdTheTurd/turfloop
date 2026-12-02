@@ -1,41 +1,73 @@
-import { CONFIG } from "./config.js";
+import { CONFIG, TEAM, SHOP_ITEMS } from "./config.js";
 import { Game } from "./game.js";
 import { Renderer } from "./render.js";
 import { Input, isCoarsePointer } from "./input.js";
+import { POWERUP_DEFS } from "./powerups.js";
+import {
+  loadCoins,
+  addCoins,
+  coinsForRound,
+  loadEquipped,
+  cosmeticColors,
+  buyItem,
+  equipItem,
+  loadOwnedCosmetics,
+} from "./economy.js";
 
 const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById("game"));
+const minimap = /** @type {HTMLCanvasElement} */ (document.getElementById("minimap"));
+const minimapCtx = minimap?.getContext("2d");
 const overlay = document.getElementById("overlay");
 const screenTitle = document.getElementById("screen-title");
 const screenOver = document.getElementById("screen-over");
+const screenShop = document.getElementById("screen-shop");
 const hud = document.getElementById("hud");
 const leaderboardEl = document.getElementById("leaderboard");
 const lbToggle = document.getElementById("lb-toggle");
 const hudHint = document.getElementById("hud-hint");
 const edgeWarnEl = document.getElementById("edge-warn");
 const freezeBanner = document.getElementById("freeze-banner");
+const teleportBanner = document.getElementById("teleport-banner");
 const nickInput = /** @type {HTMLInputElement} */ (document.getElementById("nickname"));
 const btnPlay = document.getElementById("btn-play");
 const btnAgain = document.getElementById("btn-again");
 const btnMenu = document.getElementById("btn-menu");
+const btnShop = document.getElementById("btn-shop");
+const btnShopBack = document.getElementById("btn-shop-back");
 const overTitle = document.getElementById("over-title");
 const overSub = document.getElementById("over-sub");
 const overStats = document.getElementById("over-stats");
+const boostFill = document.getElementById("boost-fill");
+const inventoryEl = document.getElementById("inventory");
+const statusPills = document.getElementById("status-pills");
+const coinCountEl = document.getElementById("coin-count");
+const shopCoinsEl = document.getElementById("shop-coins");
+const shopListEl = document.getElementById("shop-list");
+const overCoinsEl = document.getElementById("over-coins");
 
 const game = new Game();
 const renderer = new Renderer(canvas);
 const fillById = new Map();
 
-const input = new Input({
-  onDir: (dir) => game.setHumanDir(dir),
-  isTouchUI: () => isCoarsePointer(),
-});
-
+let selectedMode = loadMode();
 let raf = 0;
 let last = 0;
 let lbTimer = 0;
 let hintTimer = 0;
 let showingOver = false;
 let lbCollapsed = loadLbCollapsed();
+
+const input = new Input({
+  onDir: (dir) => game.setHumanDir(dir),
+  onBoost: (on) => game.setHumanBoost(on),
+  onInventory: (slot) => game.activateInventorySlot(slot),
+  onTeleportClick: (cx, cy) => {
+    const cell = renderer.screenToCell(cx, cy);
+    game.confirmTeleport(cell.x, cell.y);
+  },
+  isTouchUI: () => isCoarsePointer(),
+  isTeleportAiming: () => !!game.teleportPicker,
+});
 
 function loadNick() {
   try {
@@ -44,7 +76,6 @@ function loadNick() {
     return "";
   }
 }
-
 function saveNick(n) {
   try {
     localStorage.setItem(CONFIG.nicknameKey, n);
@@ -52,20 +83,32 @@ function saveNick(n) {
     /* ignore */
   }
 }
-
 function loadLbCollapsed() {
   try {
     const v = localStorage.getItem(CONFIG.lbCollapsedKey);
-    if (v === null) return true; // default collapsed on small screens
+    if (v === null) return true;
     return v === "1";
   } catch {
     return true;
   }
 }
-
 function saveLbCollapsed(v) {
   try {
     localStorage.setItem(CONFIG.lbCollapsedKey, v ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+function loadMode() {
+  try {
+    return localStorage.getItem(CONFIG.modeKey) === "team" ? "team" : "individual";
+  } catch {
+    return "individual";
+  }
+}
+function saveMode(m) {
+  try {
+    localStorage.setItem(CONFIG.modeKey, m);
   } catch {
     /* ignore */
   }
@@ -79,29 +122,93 @@ function syncLbCollapsedUI() {
   if (label) label.textContent = lbCollapsed ? "You" : "Standings";
 }
 
+function syncModeUI() {
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-mode") === selectedMode);
+  });
+}
+
+function refreshCoinsUI() {
+  const c = loadCoins();
+  if (coinCountEl) coinCountEl.textContent = String(c);
+  if (shopCoinsEl) shopCoinsEl.textContent = String(c);
+}
+
+function applyCosmetics(skin) {
+  const cols = cosmeticColors(loadEquipped());
+  skin.head = cols.head;
+  skin.trail = cols.trail;
+  return skin;
+}
+
 function showTitle() {
-  // Keep results acknowledged so the frame loop does not re-open game-over
   showingOver = true;
   overlay?.classList.remove("hidden");
   screenTitle?.classList.remove("hidden");
   screenOver?.classList.add("hidden");
+  screenShop?.classList.add("hidden");
   hud?.classList.add("hidden");
   input.setEnabled(false);
   game.running = false;
+  refreshCoinsUI();
+}
+
+function showShop() {
+  overlay?.classList.remove("hidden");
+  screenTitle?.classList.add("hidden");
+  screenOver?.classList.add("hidden");
+  screenShop?.classList.remove("hidden");
+  renderShop();
+  refreshCoinsUI();
+}
+
+function renderShop() {
+  if (!shopListEl) return;
+  const owned = loadOwnedCosmetics();
+  const eq = loadEquipped();
+  shopListEl.innerHTML = SHOP_ITEMS.map((item) => {
+    const have = owned.has(item.id);
+    const equipped = eq.head === item.id || eq.trail === item.id;
+    return `<div class="shop-item">
+      <span class="shop-swatch" style="background:${item.preview}"></span>
+      <div class="shop-meta">
+        <strong>${escapeHtml(item.name)}</strong>
+        <span>${item.kind} · ${item.cost ? item.cost + " coins" : "Free"}</span>
+      </div>
+      <button type="button" class="btn btn-ghost shop-action" data-id="${item.id}" data-have="${have ? 1 : 0}">
+        ${equipped ? "Equipped" : have ? "Equip" : "Buy"}
+      </button>
+    </div>`;
+  }).join("");
 }
 
 function play() {
   const nick = (nickInput?.value || "You").trim().slice(0, 12) || "You";
   saveNick(nick);
   if (nickInput) nickInput.value = nick;
+  saveMode(selectedMode);
 
   fillById.clear();
-  game.start(nick);
-  for (const p of game.players) fillById.set(p.id, p.skin.fill);
+  game.start(nick, { mode: selectedMode });
+  for (const p of game.players) {
+    if (p.isHuman) applyCosmetics(p.skin);
+    if (game.mode === "team" && p.team) {
+      const t = TEAM[p.team];
+      // Team identity wins over personal cosmetics so land/head/trail match
+      p.skin.fill = t.fill;
+      p.skin.trail = t.trail;
+      p.skin.head = t.head;
+      p.skin.lip = t.lip;
+      fillById.set(p.territoryId, t.fill);
+    } else {
+      fillById.set(p.territoryId, p.skin.fill);
+    }
+  }
   renderer.setPalette(fillById, game.players);
 
   overlay?.classList.add("hidden");
   screenOver?.classList.add("hidden");
+  screenShop?.classList.add("hidden");
   hud?.classList.remove("hidden");
   input.setEnabled(true);
   showingOver = false;
@@ -112,13 +219,14 @@ function play() {
 
   if (hudHint) {
     hudHint.textContent = isCoarsePointer()
-      ? "Drag to steer — close a loop to claim"
-      : "Arrows / WASD — close a loop to claim";
+      ? "Drag to steer · BOOST for speed"
+      : "Arrows / WASD · Space boost · 1–5 powers";
     hudHint.classList.add("show");
   }
-  hintTimer = 3800;
+  hintTimer = 4200;
   syncLbCollapsedUI();
   updateLeaderboard(true);
+  syncInventory();
 }
 
 function showOver() {
@@ -127,6 +235,7 @@ function showOver() {
   input.setEnabled(false);
   overlay?.classList.remove("hidden");
   screenTitle?.classList.add("hidden");
+  screenShop?.classList.add("hidden");
   screenOver?.classList.remove("hidden");
 
   const victory = game.overKind === "victory";
@@ -137,6 +246,11 @@ function showOver() {
   const peak = game.humanPeakPct.toFixed(1);
   const kills = game.human?.kills ?? 0;
   const secs = Math.round(game.elapsedMs() / 1000);
+  const earned = coinsForRound({ peakPct: game.humanPeakPct, kills, secs, victory });
+  addCoins(earned);
+  game.coinsEarned = earned;
+  if (overCoinsEl) overCoinsEl.textContent = `+${earned}`;
+  refreshCoinsUI();
 
   if (overStats) {
     overStats.innerHTML = `
@@ -148,7 +262,7 @@ function showOver() {
   }
 }
 
-function updateLeaderboard(force = false) {
+function updateLeaderboard() {
   if (!leaderboardEl) return;
   const rows = game.leaderboard().slice(0, 6);
   leaderboardEl.innerHTML = rows
@@ -161,11 +275,50 @@ function updateLeaderboard(force = false) {
       </div>`
     )
     .join("");
-  void force;
+}
+
+function syncInventory() {
+  if (!inventoryEl || !game.human) return;
+  const inv = game.human.inventory;
+  const slots = [];
+  for (let i = 0; i < CONFIG.inventoryMax; i++) {
+    const type = inv[i];
+    const def = type ? POWERUP_DEFS[type] : null;
+    slots.push(
+      `<button type="button" class="inv-slot${def ? "" : " is-empty"}" data-slot="${i}" ${def ? "" : "disabled"}>
+        <span class="inv-key">${i + 1}</span>
+        <span class="inv-icon" style="color:${def?.color || "#666"}">${def?.icon || "·"}</span>
+      </button>`
+    );
+  }
+  inventoryEl.innerHTML = slots.join("");
+}
+
+function syncMeters() {
+  if (!game.human) return;
+  if (boostFill) boostFill.style.width = `${Math.round(game.human.boostMeter * 100)}%`;
+  if (statusPills) {
+    const pills = [];
+    if (game.human.shieldTicks > 0) pills.push('<span class="pill">Shield</span>');
+    if (game.human.invisible) pills.push('<span class="pill pill-invis">Cloak</span>');
+    if (game.human.speedTicks > 0) pills.push('<span class="pill pill-speed">Swift</span>');
+    if (game.human.magnetReady) pills.push('<span class="pill">Magnet</span>');
+    if (game.human.frozen) pills.push('<span class="pill pill-freeze">Frozen</span>');
+    else if (game.human.slowTicks > 0) pills.push('<span class="pill pill-freeze">Slowed</span>');
+    statusPills.innerHTML = pills.join("");
+  }
 }
 
 function escapeHtml(s) {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function pickupView() {
+  return game.pickups.map((p) => ({
+    ...p,
+    color: POWERUP_DEFS[p.type]?.color,
+    icon: POWERUP_DEFS[p.type]?.icon,
+  }));
 }
 
 function frame(ts) {
@@ -181,7 +334,6 @@ function frame(ts) {
   }
 
   if (game.over && !showingOver) showOver();
-
   if (game.human) renderer.follow(game.human.x, game.human.y, false);
 
   const edgeDist = game.humanEdgeDistance();
@@ -192,7 +344,20 @@ function frame(ts) {
     effects: game.effects,
     focus: game.human,
     edgeDist,
+    pickups: pickupView(),
+    teleportAim: !!game.teleportPicker,
+    mode: game.mode,
   });
+
+  if (minimapCtx) {
+    renderer.drawMinimap(minimapCtx, {
+      grid: game.grid,
+      players: game.players,
+      fillById,
+      focus: game.human,
+      pickups: game.pickups,
+    });
+  }
 
   if (edgeWarnEl) {
     const show =
@@ -205,10 +370,14 @@ function frame(ts) {
     edgeWarnEl.classList.toggle("is-urgent", show && edgeDist <= 2);
   }
 
+  teleportBanner?.classList.toggle("hidden", !game.teleportPicker);
+
   lbTimer -= dt;
   if (lbTimer <= 0 && game.players.length) {
-    lbTimer = 200;
+    lbTimer = 180;
     updateLeaderboard();
+    syncInventory();
+    syncMeters();
   }
 
   if (hintTimer > 0) {
@@ -238,20 +407,49 @@ lbToggle?.addEventListener("click", () => {
   syncLbCollapsedUI();
 });
 
+inventoryEl?.addEventListener("click", (e) => {
+  const btn = e.target instanceof HTMLElement ? e.target.closest(".inv-slot") : null;
+  if (!btn) return;
+  const slot = parseInt(btn.getAttribute("data-slot") || "-1", 10);
+  game.activateInventorySlot(slot);
+  syncInventory();
+});
+
+shopListEl?.addEventListener("click", (e) => {
+  const btn = e.target instanceof HTMLElement ? e.target.closest(".shop-action") : null;
+  if (!btn) return;
+  const id = btn.getAttribute("data-id");
+  const have = btn.getAttribute("data-have") === "1";
+  if (!id) return;
+  if (have) equipItem(id);
+  else buyItem(id);
+  renderShop();
+  refreshCoinsUI();
+});
+
+document.querySelectorAll(".mode-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    selectedMode = btn.getAttribute("data-mode") === "team" ? "team" : "individual";
+    syncModeUI();
+  });
+});
+
 btnPlay?.addEventListener("click", () => play());
 btnAgain?.addEventListener("click", () => play());
 btnMenu?.addEventListener("click", () => showTitle());
+btnShop?.addEventListener("click", () => showShop());
+btnShopBack?.addEventListener("click", () => showTitle());
 nickInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") play();
 });
 
 window.addEventListener("resize", onResize);
-
-/** Test / debug hook for headless playtests — not required for play. */
 window.__TURFLOOP_GAME__ = game;
 
 nickInput.value = loadNick();
 syncLbCollapsedUI();
+syncModeUI();
+refreshCoinsUI();
 onResize();
 showTitle();
 raf = requestAnimationFrame(frame);
