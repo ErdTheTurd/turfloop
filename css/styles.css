@@ -155,10 +155,10 @@ body {
 .wm-o-fill {
   position: absolute;
   left: 50%;
-  /* Optical center of Nunito's o counter sits a touch below 50% */
-  top: 55%;
-  width: 0.22em;
-  height: 0.22em;
+  /* Optical center of Nunito ExtraBold o counter */
+  top: 0.58em;
+  width: 0.2em;
+  height: 0.2em;
   margin: 0;
   border-radius: 50%;
   background: var(--accent);
@@ -598,9 +598,9 @@ body {
 .brand-mark-o-fill {
   position: absolute;
   left: 50%;
-  top: 55%;
-  width: 0.22em;
-  height: 0.22em;
+  top: 0.58em;
+  width: 0.2em;
+  height: 0.2em;
   border-radius: 50%;
   background: var(--accent);
   transform: translate(-50%, -50%);
