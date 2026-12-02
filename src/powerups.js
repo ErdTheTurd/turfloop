@@ -47,7 +47,7 @@ export const POWERUP_DEFS = {
     color: "#9ad7ff",
     weight: 10,
     desc: "Slow nearby foes; harden your trail.",
-    blurb: "stop nearby players",
+    blurb: "slow nearby players",
   },
   paint: {
     id: "paint",
