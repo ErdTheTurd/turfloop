@@ -103,18 +103,20 @@ const _drawCosts = [];
 let _perfSampleLeft = 0;
 
 /**
- * Dev-only URL flags (`?dev=coins`, `?dev=endround`, or `?dev=coins,endround`).
- * Off by default — ignored unless the query param is present.
+ * Dev-only URL flags.
+ * Supports `?dev=coins`, `?dev=endround`, `?dev=coins,endround`, and
+ * `?dev=coins&dev=endround` (getAll + comma-split). Off by default.
  */
 function readDevFlags() {
   try {
-    const raw = (new URLSearchParams(location.search).get("dev") || "").toLowerCase();
-    const flags = new Set(
-      raw
-        .split(/[,+|/\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-    );
+    const params = new URLSearchParams(location.search);
+    const flags = new Set();
+    for (const raw of params.getAll("dev")) {
+      for (const part of String(raw).toLowerCase().split(/[,+|/\s]+/)) {
+        const s = part.trim();
+        if (s) flags.add(s);
+      }
+    }
     return {
       coins: flags.has("coins"),
       endround: flags.has("endround"),
@@ -435,12 +437,15 @@ function renderShop() {
       const status = equipped ? "Equipped" : have ? "Owned" : "";
       const action = equipped ? "Equipped" : have ? "Equip" : "Buy";
       const locked = !have && item.cost > coins;
+      const price = have
+        ? ""
+        : `<span class="shop-price">${item.cost ? `${item.cost} coins` : "Free"}</span>`;
       return `<div class="shop-item${have ? " is-owned" : ""}${equipped ? " is-equipped" : ""}${locked ? " is-locked" : ""}" data-item="${item.id}" role="listitem">
         <span class="shop-swatch" style="background:${item.preview}" title="${escapeHtml(item.name)}"></span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <div class="shop-meta-row">
-            <span class="shop-price">${item.cost ? `${item.cost} coins` : "Free"}</span>
+            ${price}
             ${status ? `<span class="shop-status">${escapeHtml(status)}</span>` : ""}
           </div>
           <span class="shop-desc">${escapeHtml(item.desc || "")}</span>
