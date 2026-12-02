@@ -157,10 +157,17 @@ export class MultiplayerSession {
       await sleep(100);
       this._sendSnap(true);
     } else {
-      // Wait for a snapshot from host
-      const got = await waitUntil(() => this.game.tick > 0 && this.game.players.length > 0, 2200);
+      // Wait until we have OUR local human from a host snapshot (not just bots)
+      const got = await waitUntil(
+        () =>
+          this.game.human &&
+          this.game.human.netPeerId === this.peerId &&
+          this.game.human.isHuman &&
+          !this.game.human.isBot,
+        2800
+      );
       if (!got) {
-        // Become host if nobody else is broadcasting
+        // Become host if nobody else is broadcasting a seat for us
         this.isHost = true;
         this.hostId = this.peerId;
         this._bootstrapAsHost();
@@ -215,6 +222,7 @@ export class MultiplayerSession {
 
   _bootstrapAsHost() {
     const g = this.game;
+    g.multiplayer = true;
     // If game already running (migration), keep state; else start fresh with bots
     if (!g.running || g.players.length === 0) {
       const botFill = Math.max(0, NET.targetPopulation - 1);
@@ -223,12 +231,20 @@ export class MultiplayerSession {
         botCount: botFill,
         freezeTicks: CONFIG.roundFreezeTicks,
       });
-      if (g.human) {
-        g.human.netPeerId = this.peerId;
-        g.human.controller = "human";
-      }
-    } else if (g.human && !g.human.netPeerId) {
-      g.human.netPeerId = this.peerId;
+    }
+
+    // Always reclaim / create our own seat — critical on host migration
+    let me = g.players.find((x) => x.netPeerId === this.peerId);
+    if (!me && g.human && (!g.human.netPeerId || g.human.netPeerId === this.peerId)) {
+      me = g.human;
+    }
+    if (!me) {
+      me = g._netAddRemoteHuman(this.peerId, this.nick, this.mode);
+    }
+    if (me) {
+      me.netPeerId = this.peerId;
+      me.baseName = this.nick;
+      g._netClaimLocal(me);
     }
     this._reconcileHumansAndBots();
     this._prevOwner.set(g.grid.owner);
@@ -237,18 +253,47 @@ export class MultiplayerSession {
   _reconcileHumansAndBots() {
     if (!this.isHost) return;
     const g = this.game;
+
+    // How many new remote seats do we need?
+    const missing = [];
+    for (const peer of this.peers.values()) {
+      if (peer.peerId === this.peerId) continue;
+      if (!g.players.some((x) => x.netPeerId === peer.peerId)) missing.push(peer);
+    }
+    const humanCount =
+      g.players.filter((p) => !p.isBot).length + missing.length;
+    // Pre-shrink bots so spawn/adopt has room and fill stays at target
+    const wantBots = Math.max(0, NET.targetPopulation - humanCount);
+    const bots = g.players.filter((p) => p.isBot);
+    while (bots.length > wantBots) {
+      const b = bots.pop();
+      if (b) g._netRemovePlayer(b);
+    }
+
     // Ensure every presence peer has a player
     for (const peer of this.peers.values()) {
       let p = g.players.find((x) => x.netPeerId === peer.peerId);
       if (!p) {
         if (peer.peerId === this.peerId) {
-          if (g.human) g.human.netPeerId = this.peerId;
+          if (g.human) {
+            g.human.netPeerId = this.peerId;
+            g.human.baseName = this.nick;
+            g._netClaimLocal(g.human);
+          }
           continue;
         }
-        g._netAddRemoteHuman(peer.peerId, peer.nick, this.mode);
+        const added = g._netAddRemoteHuman(peer.peerId, peer.nick, this.mode);
+        if (!added) g._netAdoptBotAsRemote(peer.peerId, peer.nick);
       } else {
         p.baseName = peer.nick;
-        p.name = peer.nick;
+        p.name = p.isBot ? `${peer.nick} [BOT]` : peer.nick;
+        if (p.isBot) {
+          // Presence peer must never stay classified as a bot
+          p.controller = "remote";
+          p.isBot = false;
+          p.isHuman = false;
+          p.name = peer.nick;
+        }
       }
     }
     // Remove remote humans no longer present
@@ -296,6 +341,17 @@ export class MultiplayerSession {
 
   _onHello(payload) {
     if (!this.isHost || !payload?.peerId) return;
+    // Ensure seat exists before the forced snap (fixes joiner missing from first frames)
+    if (!this.peers.has(payload.peerId)) {
+      this.peers.set(payload.peerId, {
+        peerId: payload.peerId,
+        nick: String(payload.nick || "Player").slice(0, 12),
+        joinedAt: Date.now(),
+      });
+    } else if (payload.nick) {
+      this.peers.get(payload.peerId).nick = String(payload.nick).slice(0, 12);
+    }
+    this._reconcileHumansAndBots();
     this._sendSnap(true);
   }
 
@@ -389,9 +445,20 @@ export class MultiplayerSession {
         this._electHost();
         if (this.isHost) {
           this.setStatus("host");
+          // Reclaim control of our existing player before reconciling others
+          const me =
+            this.game.players.find((p) => p.netPeerId === this.peerId) || this.game.human;
+          if (me) {
+            me.netPeerId = this.peerId;
+            me.baseName = this.nick;
+            this.game._netClaimLocal(me);
+          }
+          this.game.multiplayer = true;
+          this.game.running = !this.game.over;
           this._reconcileHumansAndBots();
           this._broadcastHost();
           this._sendSnap(true);
+          this.hooks.onHostChange?.(true);
         }
       }
       this._inputTimer += dt;

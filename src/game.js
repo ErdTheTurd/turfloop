@@ -1076,7 +1076,7 @@ export class Game {
         pct: (p.cellsOwned / this.totalCells) * 100,
         kills: p.kills,
         alive: p.alive,
-        you: p.isHuman,
+        you: p === this.human,
       }))
       .sort((a, b) => b.pct - a.pct);
   }
@@ -1088,11 +1088,33 @@ export class Game {
 
   // --- Multiplayer helpers (host authority) ---
 
+  /** Promote a player to the local human seat (joiner / host migration). */
+  _netClaimLocal(p) {
+    if (!p) return;
+    p.controller = "human";
+    p.isHuman = true;
+    p.isBot = false;
+    p.baseName = p.baseName || p.name;
+    p.name = formatDisplayName(p.baseName, false);
+    this.human = p;
+  }
+
   _netRemovePlayer(p) {
     if (!p) return;
     const i = this.players.indexOf(p);
     if (i >= 0) this.players.splice(i, 1);
-    if (this.human === p) this.human = this.players.find((x) => x.isHuman) || null;
+    if (this.human === p) {
+      this.human = this.players.find((x) => x.isHuman) || null;
+    }
+  }
+
+  _netPaletteFor(seed, nick) {
+    const hues = ["#c75245", "#3f73ad", "#d4922a", "#2f9791", "#915684", "#5a8f4a", "#b56a3a", "#4a6fa5"];
+    let h = 0;
+    const s = String(seed || nick || "p");
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    const fill = hues[h % hues.length];
+    return { fill, trail: fill, head: fill };
   }
 
   _netAddBot(mode = this.mode) {
@@ -1100,12 +1122,13 @@ export class Game {
     let skin = SKINS.find((s) => !s.isHuman && !usedIds.has(s.id));
     if (!skin) {
       const id = 20 + this.players.length;
+      const pal = this._netPaletteFor(`bot-${id}`, `Bot${id}`);
       skin = {
         id,
         name: `Bot${id}`,
-        fill: "#888",
-        trail: "#aaa",
-        head: "#666",
+        fill: pal.fill,
+        trail: pal.trail,
+        head: pal.head,
         persona: "claimer",
       };
     }
@@ -1130,17 +1153,40 @@ export class Game {
     return p;
   }
 
+  /**
+   * Turn an existing bot into a remote human (keeps territory / entity id).
+   * Prefer this over failing to spawn when the arena is crowded.
+   */
+  _netAdoptBotAsRemote(peerId, nick) {
+    const bot = this.players.find((p) => p.isBot);
+    if (!bot) return null;
+    const pal = this._netPaletteFor(peerId, nick);
+    bot.controller = "remote";
+    bot.isBot = false;
+    bot.isHuman = false;
+    bot.netPeerId = peerId;
+    bot.baseName = nick;
+    bot.name = nick;
+    bot.skin = { ...bot.skin, name: nick, fill: pal.fill, trail: pal.trail, head: pal.head, isHuman: false };
+    bot.graceTicks = CONFIG.spawnGraceTicks + CONFIG.humanGraceBonus;
+    bot.clearTrail();
+    return bot;
+  }
+
   _netAddRemoteHuman(peerId, nick, mode = this.mode) {
-    if (this.players.some((p) => p.netPeerId === peerId)) return null;
+    if (this.players.some((p) => p.netPeerId === peerId)) {
+      return this.players.find((p) => p.netPeerId === peerId) || null;
+    }
     const usedIds = new Set(this.players.map((p) => p.id));
-    let skin = SKINS.find((s) => !usedIds.has(s.id));
+    let skin = SKINS.find((s) => !s.isHuman && !usedIds.has(s.id));
+    const pal = this._netPaletteFor(peerId, nick);
     if (!skin) {
       const id = 30 + this.players.length;
-      const hues = ["#c75245", "#3f73ad", "#d4922a", "#2f9791", "#915684", "#5a8f4a"];
-      const fill = hues[id % hues.length];
-      skin = { id, name: nick, fill, trail: fill, head: fill };
+      skin = { id, name: nick, fill: pal.fill, trail: pal.trail, head: pal.head };
+    } else {
+      skin = { ...skin, name: nick, fill: pal.fill, trail: pal.trail, head: pal.head };
     }
-    skin = { ...skin, name: nick, isHuman: false };
+    skin = { ...skin, isHuman: false };
     const others = this.players.filter((o) => o.alive).map((o) => ({ x: o.x, y: o.y }));
     let team = null;
     if (mode === "team") {
@@ -1153,7 +1199,7 @@ export class Game {
       mode === "team" && team
         ? this._spawnTeam(team, others, radius)
         : this._spawnAway(others, radius, false);
-    if (!spawn) return null;
+    if (!spawn) return this._netAdoptBotAsRemote(peerId, nick);
     const dir = faceInward(spawn.x, spawn.y);
     const p = new Player(skin, spawn, dir, {
       controller: "remote",
@@ -1169,7 +1215,8 @@ export class Game {
   }
 
   _netSpawnFromWire(row, localPeerId) {
-    const isLocal = row.peer === localPeerId;
+    const isLocal = !!(row.peer && row.peer === localPeerId);
+    const isBot = !isLocal && row.ctrl === "bot";
     const skin = {
       id: row.sid || 1,
       name: row.name || "Player",
@@ -1180,31 +1227,50 @@ export class Game {
     };
     const spawn = { x: row.x ?? 10, y: row.y ?? 10 };
     const p = new Player(skin, spawn, DIRS.RIGHT, {
-      controller: isLocal ? "human" : row.ctrl === "bot" ? "bot" : "remote",
+      controller: isLocal ? "human" : isBot ? "bot" : "remote",
       team: row.team || null,
       displayName: row.name || "Player",
       netPeerId: row.peer || null,
     });
     if (row.eid) p.entityId = row.eid;
     this.players.push(p);
-    if (isLocal) this.human = p;
+    if (isLocal) this._netClaimLocal(p);
     return p;
   }
 
   _netApplyPlayerRow(p, row, localPeerId) {
-    const isLocal = row.peer === localPeerId;
+    const isLocal = !!(row.peer && row.peer === localPeerId);
+    const wantBot = !isLocal && row.ctrl === "bot";
+
+    // Keep controller flags in sync with the wire every snap (fixes bot→human adopt).
+    if (isLocal) {
+      p.controller = "human";
+      p.isHuman = true;
+      p.isBot = false;
+    } else if (wantBot) {
+      p.controller = "bot";
+      p.isHuman = false;
+      p.isBot = true;
+    } else {
+      p.controller = "remote";
+      p.isHuman = false;
+      p.isBot = false;
+    }
+
     p.baseName = row.name || p.baseName;
     p.name = formatDisplayName(p.baseName, p.isBot);
-    p.netPeerId = row.peer || p.netPeerId;
+    if (row.peer) p.netPeerId = row.peer;
+    else if (wantBot) p.netPeerId = null;
     p.team = row.team || null;
     p.alive = !!row.alive;
     p.cellsOwned = row.owned | 0;
     p.kills = row.kills | 0;
     p.boostMeter = (row.boost | 0) / 100;
     p.flying = !!row.flying;
-    p.skin.fill = row.fill || p.skin.fill;
-    p.skin.trail = row.trailC || p.skin.trail;
-    p.skin.head = row.head || p.skin.head;
+    if (row.fill) p.skin.fill = row.fill;
+    if (row.trailC) p.skin.trail = row.trailC;
+    if (row.head) p.skin.head = row.head;
+    if (row.sid) p.id = row.sid;
     if (row.shield) p.shieldTicks = Math.max(p.shieldTicks, 1);
     p.graceTicks = row.grace | 0;
 
@@ -1232,7 +1298,6 @@ export class Game {
         }
       }
     } else if (row.invis && !isLocal) {
-      // Hidden — clear trail visually
       p.clearTrail();
       p.invisTicks = Math.max(p.invisTicks, 2);
     }
@@ -1242,6 +1307,7 @@ export class Game {
       if (row.invisT != null) p.invisTicks = row.invisT | 0;
       if (row.heliF != null) p.heliFuel = row.heliF | 0;
       if (row.heliCd != null) p.heliCooldown = row.heliCd | 0;
+      this._netClaimLocal(p);
     } else if (row.invis) {
       p.invisTicks = Math.max(p.invisTicks, 2);
     } else {
