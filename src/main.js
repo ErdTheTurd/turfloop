@@ -10,6 +10,7 @@ import { Game } from "./game.js";
 import { Renderer } from "./render.js";
 import { Input, isCoarsePointer } from "./input.js";
 import { POWERUP_DEFS } from "./powerups.js";
+import { TIP_COPY, hasSeenTip, markTipSeen } from "./tips.js";
 import {
   loadCoins,
   addCoins,
@@ -60,6 +61,10 @@ const coinCountEl = document.getElementById("coin-count");
 const shopCoinsEl = document.getElementById("shop-coins");
 const shopListEl = document.getElementById("shop-list");
 const overCoinsEl = document.getElementById("over-coins");
+const tipOverlay = document.getElementById("tip-overlay");
+const tipTitle = document.getElementById("tip-title");
+const tipBody = document.getElementById("tip-body");
+const btnTipOk = document.getElementById("btn-tip-ok");
 
 const game = new Game();
 const renderer = new Renderer(canvas);
@@ -73,6 +78,13 @@ let lbTimer = 0;
 let hintTimer = 0;
 let showingOver = false;
 let lbCollapsed = loadLbCollapsed();
+/** @type {import("./tips.js").TipId | null} */
+let activeTip = null;
+/** @type {import("./tips.js").TipId[]} */
+let tipQueue = [];
+let prevBoosting = false;
+let prevInvLen = 0;
+let prevFlying = false;
 
 const input = new Input({
   onDir: (dir) => game.setHumanDir(dir),
@@ -200,6 +212,8 @@ function renderShop() {
   document.querySelectorAll(".shop-tab").forEach((t) => {
     t.classList.toggle("is-active", t.getAttribute("data-tab") === shopTab);
   });
+  const gearIcons = { sentry: "⬡", turret: "◎", wall: "▬", mine: "✦", scout: "⌁" };
+  const upgradeIcons = { mine_detector: "⌁", helicopter: "✈", rally_flag: "⚑", loadout_slots: "▣" };
   if (shopTab === "cosmetics") {
     const owned = loadOwnedCosmetics();
     const eq = loadEquipped();
@@ -207,10 +221,11 @@ function renderShop() {
       const have = owned.has(item.id);
       const equipped = eq.head === item.id || eq.trail === item.id;
       return `<div class="shop-item">
-        <span class="shop-swatch" style="background:${item.preview}"></span>
+        <span class="shop-swatch" style="background:${item.preview}" title="${escapeHtml(item.name)}"></span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <span>${item.kind} · ${item.cost ? item.cost + " coins" : "Free"}</span>
+          <span class="shop-desc">${escapeHtml(item.desc || "")}</span>
         </div>
         <button type="button" class="btn btn-ghost shop-action" data-kind="cosmetic" data-id="${item.id}" data-have="${have ? 1 : 0}">
           ${equipped ? "Equipped" : have ? "Equip" : "Buy"}
@@ -221,7 +236,7 @@ function renderShop() {
     const stash = loadGearStash();
     shopListEl.innerHTML = GEAR_ITEMS.map((item) => {
       return `<div class="shop-item">
-        <span class="shop-swatch" style="background:#3a4656"></span>
+        <span class="shop-swatch shop-icon" title="${escapeHtml(item.name)}">${gearIcons[item.id] || "?"}</span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <span>${item.cost} coins · owned ${stash[item.id] || 0}</span>
@@ -237,7 +252,7 @@ function renderShop() {
       const maxed = tier >= item.maxTier;
       const cost = maxed ? 0 : item.costs[tier];
       return `<div class="shop-item">
-        <span class="shop-swatch" style="background:#4a3f2a"></span>
+        <span class="shop-swatch shop-icon" title="${escapeHtml(item.name)}">${upgradeIcons[item.id] || "▲"}</span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <span>Tier ${tier}/${item.maxTier}${maxed ? "" : ` · ${cost} coins`}</span>
@@ -261,8 +276,11 @@ function renderShop() {
         const def = POWERUP_DEFS[id];
         const on = loadout.includes(id);
         return `<div class="shop-item">
-          <span class="shop-swatch" style="background:${def?.color || "#444"}"></span>
-          <div class="shop-meta"><strong>${escapeHtml(def?.label || id)}</strong></div>
+          <span class="shop-swatch shop-icon" style="background:${def?.color || "#444"}" title="${escapeHtml(def?.label || id)}">${def?.icon || "?"}</span>
+          <div class="shop-meta">
+            <strong>${escapeHtml(def?.label || id)}</strong>
+            <span class="shop-desc">${escapeHtml(def?.desc || "")}</span>
+          </div>
           <button type="button" class="btn btn-ghost shop-action" data-kind="loadout" data-id="${id}" data-on="${on ? 1 : 0}">
             ${on ? "Selected" : "Select"}
           </button>
@@ -315,9 +333,18 @@ function play() {
   hintTimer = 4200;
   syncLbCollapsedUI();
   updateLeaderboard(true);
+  tipQueue = [];
+  activeTip = null;
+  hideTip();
   syncInventory();
   syncGearBar();
-  input.setHeliVisible(loadUpgrades().helicopter > 0);
+  const ups = loadUpgrades();
+  input.setHeliVisible(ups.helicopter > 0);
+  prevBoosting = false;
+  prevInvLen = game.human?.inventory.length || 0;
+  prevFlying = false;
+  queueTip("tutorial");
+  if (ups.helicopter > 0) queueTip("heli");
 }
 
 function showOver() {
@@ -375,8 +402,9 @@ function syncInventory() {
   for (let i = 0; i < CONFIG.inventoryMax; i++) {
     const type = inv[i];
     const def = type ? POWERUP_DEFS[type] : null;
+    const title = def ? `${def.label}: ${def.desc}` : `Empty slot ${i + 1}`;
     slots.push(
-      `<button type="button" class="inv-slot${def ? "" : " is-empty"}" data-slot="${i}" ${def ? "" : "disabled"}>
+      `<button type="button" class="inv-slot${def ? "" : " is-empty"}" data-slot="${i}" title="${escapeHtml(title)}" ${def ? "" : "disabled"}>
         <span class="inv-key">${i + 1}</span>
         <span class="inv-icon" style="color:${def?.color || "#666"}">${def?.icon || "·"}</span>
       </button>`
@@ -389,14 +417,81 @@ function syncGearBar() {
   if (!gearBarEl) return;
   const stash = loadGearStash();
   const icons = { sentry: "⬡", turret: "◎", wall: "▬", mine: "✦", scout: "⌁" };
+  const anyGear = GEAR_ITEMS.some((g) => (stash[g.id] || 0) > 0);
+  if (anyGear) queueTip("gear");
   gearBarEl.innerHTML = GEAR_ITEMS.filter((g) => (stash[g.id] || 0) > 0)
     .map(
-      (g) => `<button type="button" class="gear-slot" data-gear="${g.id}" title="${escapeHtml(g.name)}">
+      (g) => `<button type="button" class="gear-slot" data-gear="${g.id}" title="${escapeHtml(`${g.name}: ${g.desc}`)}">
         <span class="gear-icon">${icons[g.id] || "?"}</span>
         <span class="gear-count">${stash[g.id]}</span>
       </button>`
     )
     .join("");
+}
+
+/** @param {import("./tips.js").TipId} id */
+function queueTip(id) {
+  if (hasSeenTip(id) || activeTip === id || tipQueue.includes(id)) return;
+  tipQueue.push(id);
+  if (!activeTip) flushTipQueue();
+}
+
+function flushTipQueue() {
+  while (tipQueue.length && !activeTip) {
+    const id = tipQueue.shift();
+    if (!id || hasSeenTip(id)) continue;
+    showTip(id);
+    break;
+  }
+}
+
+/** @param {import("./tips.js").TipId} id */
+function showTip(id) {
+  const copy = TIP_COPY[id];
+  if (!copy || !tipOverlay) return;
+  activeTip = id;
+  if (tipTitle) tipTitle.textContent = copy.title;
+  if (tipBody) tipBody.textContent = copy.body;
+  tipOverlay.classList.remove("hidden");
+  input.setEnabled(false);
+}
+
+function hideTip() {
+  tipOverlay?.classList.add("hidden");
+  activeTip = null;
+}
+
+function dismissTip() {
+  if (!activeTip) return;
+  markTipSeen(activeTip);
+  hideTip();
+  if (game.running && !showingOver) input.setEnabled(true);
+  flushTipQueue();
+}
+
+function considerContextualTips() {
+  const h = game.human;
+  if (!h?.alive || !game.running || activeTip) return;
+
+  // After a short successful boost, explain the risk (avoids canceling the first hold)
+  if (h.wantBoost && h.boostMeter < 0.92) queueTip("boost");
+  prevBoosting = !!h.wantBoost;
+
+  const invLen = h.inventory.length;
+  if (invLen > prevInvLen) queueTip("pickup");
+  prevInvLen = invLen;
+
+  if (h.flying && !prevFlying) queueTip("heli");
+  prevFlying = !!h.flying;
+
+  for (const s of game.structures) {
+    if (s.kind !== "turret") continue;
+    const d = Math.hypot(h.x - s.x, h.y - s.y);
+    if (d <= CONFIG.turretRange + 2) {
+      queueTip("turret");
+      break;
+    }
+  }
 }
 
 function syncMeters() {
@@ -438,11 +533,13 @@ function frame(ts) {
   const dt = Math.min(50, ts - last);
   last = ts;
 
-  if (game.running || (!game.over && game.players.length)) {
+  if (!activeTip && (game.running || (!game.over && game.players.length))) {
     game.update(dt);
   } else if (game.players.length) {
     game.effects.update(dt / 1000);
   }
+
+  if (!activeTip && game.running && !game.over) considerContextualTips();
 
   if (game.over && !showingOver) showOver();
   if (game.human) renderer.follow(game.human.x, game.human.y, false);
@@ -586,8 +683,18 @@ btnAgain?.addEventListener("click", () => play());
 btnMenu?.addEventListener("click", () => showTitle());
 btnShop?.addEventListener("click", () => showShop());
 btnShopBack?.addEventListener("click", () => showTitle());
+btnTipOk?.addEventListener("click", () => dismissTip());
+tipOverlay?.addEventListener("click", (e) => {
+  if (e.target === tipOverlay) dismissTip();
+});
 nickInput?.addEventListener("keydown", (e) => {
   if (e.key === "Enter") play();
+});
+window.addEventListener("keydown", (e) => {
+  if (activeTip && (e.key === "Enter" || e.key === "Escape" || e.key === " ")) {
+    e.preventDefault();
+    dismissTip();
+  }
 });
 
 window.addEventListener("resize", onResize);

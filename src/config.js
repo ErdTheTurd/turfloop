@@ -3,42 +3,45 @@
 export const CONFIG = {
   cols: 72,
   rows: 72,
-  /** Slower base cadence for strategic play */
-  tickMs: 108,
+  /**
+   * Deliberate genre pace: ~3.6 cells/sec base (1 cell per tick).
+   * Boost ~5.6 cells/sec. Durations below are retuned in ticks for this cadence.
+   */
+  tickMs: 280,
   startTerritory: 5,
   humanStartBonus: 1,
   botCount: 5,
-  respawnDelayMs: 1400,
-  spawnGraceTicks: 24,
-  humanGraceBonus: 8,
-  roundFreezeTicks: 22,
+  respawnDelayMs: 1600,
+  spawnGraceTicks: 14,
+  humanGraceBonus: 6,
+  roundFreezeTicks: 12,
   minSpawnSeparation: 26,
-  botWarmupTicks: 160,
-  botRampTicks: 220,
-  edgeWarnCells: 5,
-  humanEdgeForgive: 2,
-  cameraLerp: 0.14,
+  botWarmupTicks: 70,
+  botRampTicks: 90,
+  edgeWarnCells: 6,
+  humanEdgeForgive: 5,
+  softEdgeBounce: true,
+  cameraLerp: 0.12,
 
-  /** Movement: 1.0 base cells/tick credit; boost multiplies */
+  /** Movement: 1.0 base cells/tick; boost multiplies */
   baseSpeed: 1,
-  boostSpeed: 1.6,
-  boostDrain: 0.012,
-  boostRefill: 0.018,
+  boostSpeed: 1.55,
+  boostDrain: 0.01,
+  boostRefill: 0.022,
   boostTrailWidth: 3,
 
   inventoryMax: 5,
-  pickupSpawnEveryTicks: 90,
+  pickupSpawnEveryTicks: 40,
   pickupMaxOnMap: 8,
 
-  shieldTicks: 66, // ~5s
-  /** Cloak — short enough to read, not a multi-minute fog */
-  invisMinTicks: 70, // ~7.5s
-  invisMaxTicks: 140, // ~15s
-  speedBuffTicks: 180,
-  speedBuffMul: 1.35,
+  shieldTicks: 22, // ~6s
+  invisMinTicks: 28, // ~8s
+  invisMaxTicks: 50, // ~14s
+  speedBuffTicks: 55,
+  speedBuffMul: 1.28,
   magnetRing: 1,
-  freezeSlowTicks: 28, // ~3s
-  freezeHardTicks: 93, // ~10s
+  freezeSlowTicks: 11, // ~3s
+  freezeHardTicks: 36, // ~10s
   freezeProximity: 3,
   freezeTrailHits: 3,
   paintBombRadius: 3,
@@ -46,22 +49,23 @@ export const CONFIG = {
   /** Structures / shop gear */
   neutralTurretCount: 5,
   turretRange: 6,
-  turretWindupTicks: 10, // telegraph before fire (~1s)
+  turretWindupTicks: 8, // ~2.2s readable telegraph
   sentryRange: 2,
   sentryMaxZaps: 3,
   wallLength: 3,
-  mineFreezeTicks: 28, // ~3s
-  scoutRevealTicks: 55, // ~6s
+  mineFreezeTicks: 11, // ~3s
+  scoutRevealTicks: 22, // ~6s
   scoutNearLand: 8,
-  heliFuelTicks: 90, // ~10s flight
-  heliLandVulnTicks: 10, // ~1s vulnerable after landing
-  heliCooldownTicks: 200, // ~22s
-  heliSpeedMul: 1.45,
+  heliFuelTicks: 36, // ~10s flight
+  heliLandVulnTicks: 4, // ~1.1s
+  heliCooldownTicks: 72, // ~20s
+  heliSpeedMul: 1.35,
   defenseCapPerRound: 4,
   rallyBonusRadius: 2,
   loadoutSlotMax: 3,
-  mineDetectorRanges: [0, 3, 5, 8], // by upgrade tier 0..3
+  mineDetectorRanges: [0, 3, 5, 8],
 
+  tipsKey: "turfloop_tips",
   coinKey: "turfloop_coins",
   cosmeticsKey: "turfloop_cosmetics",
   equippedKey: "turfloop_equipped",
@@ -89,17 +93,18 @@ export const TEAM = {
 };
 
 export const ARENA = {
-  empty: "#c9d2db",
-  emptyAlt: "#c0cad5",
-  emptyDeep: "#b6c1cd",
-  border: "#445567",
-  borderInner: "#eaf0f6",
-  outside: "#141a22",
-  outsideHi: "#222a35",
-  gridLine: "rgba(40, 52, 64, 0.11)",
+  empty: "#d2dae3",
+  emptyAlt: "#c7d1dc",
+  emptyDeep: "#b8c4d1",
+  border: "#3a4758",
+  borderInner: "#f2f6fa",
+  outside: "#10161e",
+  outsideHi: "#1c2530",
+  gridLine: "rgba(36, 48, 60, 0.1)",
   edgeWarn: "rgba(224, 169, 59, 0.55)",
-  wall: "#10151c",
-  wallLip: "#2c3644",
+  wall: "#0c1118",
+  wallLip: "#2a3544",
+  shadow: "rgba(18, 26, 36, 0.18)",
 };
 
 export const DIRS = {
@@ -127,12 +132,12 @@ export function botAggression(tick) {
 
 /** Cosmetics — local coins only, no payments. */
 export const SHOP_ITEMS = [
-  { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48" },
-  { id: "head_gold", kind: "head", name: "Gilded", cost: 40, preview: "#c9a227" },
-  { id: "head_ice", kind: "head", name: "Ice", cost: 55, preview: "#7ec8e3" },
-  { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6ed49a" },
-  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 70, preview: "#7dffb2" },
-  { id: "trail_ember", kind: "trail", name: "Ember", cost: 70, preview: "#ff9a6b" },
+  { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48", desc: "Default green head." },
+  { id: "head_gold", kind: "head", name: "Gilded", cost: 40, preview: "#c9a227", desc: "Warm gold head tint." },
+  { id: "head_ice", kind: "head", name: "Ice", cost: 55, preview: "#7ec8e3", desc: "Cool icy head tint." },
+  { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6ed49a", desc: "Default trail color." },
+  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 70, preview: "#7dffb2", desc: "Bright neon trail." },
+  { id: "trail_ember", kind: "trail", name: "Ember", cost: 70, preview: "#ff9a6b", desc: "Warm ember trail." },
 ];
 
 /**
