@@ -1,11 +1,11 @@
 import {
   CONFIG,
   TEAM,
-  SHOP_ITEMS,
   GEAR_ITEMS,
   UPGRADE_ITEMS,
   LOADOUT_POWER_CHOICES,
   prefersReducedMotion,
+  shopItemsByKind,
 } from "./config.js";
 import { Game } from "./game.js";
 import { Renderer } from "./render.js";
@@ -14,6 +14,7 @@ import { POWERUP_DEFS } from "./powerups.js";
 import { TIP_COPY, LOBBY_ROTATING_TIPS } from "./tips.js";
 import {
   loadCoins,
+  saveCoins,
   addCoins,
   coinsForRound,
   loadEquipped,
@@ -95,9 +96,60 @@ let lobbyTipIndex = 0;
 let lobbyTipTimer = 0;
 let minimapTimer = 0;
 let hudSyncTimer = 0;
+/** @type {ReturnType<typeof setTimeout> | 0} */
+let devEndTimer = 0;
 /** @type {number[]} debug frame draw costs (ms) */
 const _drawCosts = [];
 let _perfSampleLeft = 0;
+
+/**
+ * Dev-only URL flags.
+ * Supports `?dev=coins`, `?dev=endround`, `?dev=coins,endround`, and
+ * `?dev=coins&dev=endround` (getAll + comma-split). Off by default.
+ */
+function readDevFlags() {
+  try {
+    const params = new URLSearchParams(location.search);
+    const flags = new Set();
+    for (const raw of params.getAll("dev")) {
+      for (const part of String(raw).toLowerCase().split(/[,+|/\s]+/)) {
+        const s = part.trim();
+        if (s) flags.add(s);
+      }
+    }
+    return {
+      coins: flags.has("coins"),
+      endround: flags.has("endround"),
+    };
+  } catch {
+    return { coins: false, endround: false };
+  }
+}
+
+const DEV = readDevFlags();
+
+function applyDevCoinGrant() {
+  if (!DEV.coins) return;
+  const cur = loadCoins();
+  if (cur < 200) saveCoins(200);
+}
+
+function clearDevEndTimer() {
+  if (devEndTimer) {
+    clearTimeout(devEndTimer);
+    devEndTimer = 0;
+  }
+}
+
+function armDevEndRound() {
+  clearDevEndTimer();
+  if (!DEV.endround) return;
+  devEndTimer = setTimeout(() => {
+    devEndTimer = 0;
+    if (!game.running || game.over) return;
+    game.endRound("timeup", "Dev endround (10s).");
+  }, 10_000);
+}
 
 function netSend(partial) {
   if (mpActive && mp && !mp.isHost) {
@@ -227,6 +279,7 @@ function showTitle() {
   showingOver = false;
   overCoinsAwarded = false;
   cancelCoinCountUp();
+  clearDevEndTimer();
   overlay?.classList.remove("hidden");
   screenTitle?.classList.remove("hidden");
   screenOver?.classList.add("hidden");
@@ -376,20 +429,24 @@ function renderShop() {
   if (shopTab === "cosmetics") {
     const owned = loadOwnedCosmetics();
     const eq = loadEquipped();
-    shopListEl.innerHTML = SHOP_ITEMS.map((item) => {
+    /** @param {{ id: string, name: string, cost: number, preview: string, desc?: string }} item */
+    const cosmeticCard = (item) => {
       const have = owned.has(item.id);
       const equipped = eq.head === item.id || eq.trail === item.id;
       const canBuy = have || item.cost <= coins;
-      const status = equipped ? "Equipped" : have ? "Owned" : item.cost ? `${item.cost} coins` : "Free";
+      const status = equipped ? "Equipped" : have ? "Owned" : "";
       const action = equipped ? "Equipped" : have ? "Equip" : "Buy";
       const locked = !have && item.cost > coins;
+      const price = have
+        ? ""
+        : `<span class="shop-price">${item.cost ? `${item.cost} coins` : "Free"}</span>`;
       return `<div class="shop-item${have ? " is-owned" : ""}${equipped ? " is-equipped" : ""}${locked ? " is-locked" : ""}" data-item="${item.id}" role="listitem">
         <span class="shop-swatch" style="background:${item.preview}" title="${escapeHtml(item.name)}"></span>
         <div class="shop-meta">
           <strong>${escapeHtml(item.name)}</strong>
           <div class="shop-meta-row">
-            <span class="shop-price">${item.cost ? `${item.cost} coins` : "Free"}</span>
-            <span class="shop-status">${escapeHtml(status)}</span>
+            ${price}
+            ${status ? `<span class="shop-status">${escapeHtml(status)}</span>` : ""}
           </div>
           <span class="shop-desc">${escapeHtml(item.desc || "")}</span>
         </div>
@@ -397,7 +454,12 @@ function renderShop() {
           ${action}
         </button>
       </div>`;
-    }).join("");
+    };
+    shopListEl.innerHTML =
+      `<div class="shop-section-label">Heads</div>` +
+      shopItemsByKind("head").map(cosmeticCard).join("") +
+      `<div class="shop-section-label">Trails</div>` +
+      shopItemsByKind("trail").map(cosmeticCard).join("");
   } else if (shopTab === "gear") {
     const stash = loadGearStash();
     shopListEl.innerHTML = GEAR_ITEMS.map((item) => {
@@ -506,6 +568,7 @@ function enterArena() {
   showingOver = false;
   overCoinsAwarded = false;
   cancelCoinCountUp();
+  armDevEndRound();
 
   renderer.resize();
   renderer.terrainDirty = true;
@@ -613,6 +676,7 @@ async function play() {
 function showOver() {
   if (showingOver) return;
   showingOver = true;
+  clearDevEndTimer();
   input.setEnabled(false);
   hud?.classList.add("hidden");
   overlay?.classList.remove("hidden");
@@ -621,8 +685,23 @@ function showOver() {
   screenOver?.classList.remove("hidden");
 
   const victory = game.overKind === "victory";
-  if (overTitle) overTitle.textContent = victory ? "Grid claimed" : "Knocked out";
-  if (overSub) overSub.textContent = game.overReason || "";
+  const timeup = game.overKind === "timeup";
+  const spectating = game.localOut && !game.over;
+  if (overTitle) {
+    overTitle.textContent = victory
+      ? "Grid claimed"
+      : timeup
+        ? "Time's up"
+        : spectating
+          ? "Eliminated"
+          : "Knocked out";
+  }
+  if (overSub) {
+    const detail = game.overReason || "";
+    overSub.textContent = spectating
+      ? `${detail}${detail ? " — " : ""}Spectating until the round ends.`
+      : detail;
+  }
 
   const pct = game.human ? ((game.human.cellsOwned / game.totalCells) * 100).toFixed(1) : "0.0";
   const peak = game.humanPeakPct.toFixed(1);
@@ -806,7 +885,7 @@ function frame(ts) {
     }
   }
 
-  if (game.over && !showingOver) showOver();
+  if ((game.over || game.localOut) && !showingOver) showOver();
   if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
 
   const edgeDist = game.humanEdgeDistance();
@@ -1025,6 +1104,7 @@ document.addEventListener("visibilitychange", () => {
 nickInput.value = loadNick();
 syncLbCollapsedUI();
 syncModeUI();
+applyDevCoinGrant();
 refreshCoinsUI();
 fillHowtoPanel();
 onResize();

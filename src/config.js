@@ -12,6 +12,10 @@ export const CONFIG = {
   humanStartBonus: 1,
   botCount: 5,
   respawnDelayMs: 1500,
+  /** Multiplayer human lives before they stay out; solo still ends on first death. */
+  humanLives: 3,
+  /** Hard round cap so matches always reach a coin-award screen. */
+  roundMs: 180_000,
   spawnGraceTicks: 19,
   humanGraceBonus: 8,
   roundFreezeTicks: 16,
@@ -139,6 +143,11 @@ export const SHOP_ITEMS = [
   { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 60, preview: "#7dffb2", desc: "Bright neon trail." },
   { id: "trail_ember", kind: "trail", name: "Ember", cost: 60, preview: "#ff9a6b", desc: "Warm ember trail." },
 ];
+
+/** @param {"head"|"trail"} kind */
+export function shopItemsByKind(kind) {
+  return SHOP_ITEMS.filter((i) => i.kind === kind);
+}
 
 /**
  * Consumable gear packs (add to stash, deploy in-round).

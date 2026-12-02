@@ -865,7 +865,8 @@ body {
 }
 
 .shop-scroll {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   flex: 1 1 auto;
   padding-bottom: 20px;
   min-height: 0;
@@ -1086,7 +1087,22 @@ body {
   display: grid;
   gap: 10px;
   margin: 4px 0 8px;
-  overflow: visible;
+  overflow-x: hidden;
+}
+
+.shop-section-label {
+  margin: 6px 0 0;
+  padding: 2px 2px 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.shop-section-label:first-child {
+  margin-top: 0;
 }
 
 .shop-item {
@@ -1098,6 +1114,7 @@ body {
   border-radius: 14px;
   background: #1a222d;
   border: 1px solid var(--line);
+  overflow: hidden;
   transition: border-color 160ms ease, background 160ms ease, transform 160ms ease;
 }
 
