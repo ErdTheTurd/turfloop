@@ -64,6 +64,8 @@ export class Game {
     /** @type {Array<{x:number,y:number,type:string,id:number}>} */
     this.pickups = [];
     this._pickupSeq = 1;
+    /** @type {Array<{ kind: "got"|"full", type?: string, slot?: number }>} */
+    this.pickupNotices = [];
     /** @type {Player|null} */
     this.teleportPicker = null;
     this.coinsEarned = 0;
@@ -82,6 +84,8 @@ export class Game {
     this.localOut = false;
     /** Timestamp when localOut started (freezes coin time). */
     this.localOutAt = 0;
+    /** Lobby background demo — no round timer / win pressure. */
+    this.lobbyIdle = false;
   }
 
   /**
@@ -94,6 +98,7 @@ export class Game {
     this.grid.clear();
     this.players.length = 0;
     this.pickups.length = 0;
+    this.pickupNotices.length = 0;
     this.structures.length = 0;
     this.teleportPicker = null;
     this.placeMode = null;
@@ -110,6 +115,7 @@ export class Game {
     this.livesLeft = new Map();
     this.localOut = false;
     this.localOutAt = 0;
+    if (!opts.keepLobbyIdle) this.lobbyIdle = false;
     this.seed = opts.seed != null ? opts.seed | 0 : (Math.random() * 1e9) | 0;
     this.rng = mulberry32(this.seed);
     this.freezeTicks = opts.freezeTicks != null ? opts.freezeTicks : CONFIG.roundFreezeTicks;
@@ -517,7 +523,7 @@ export class Game {
       this.advanceVisuals(dtMs);
       return;
     }
-    if (CONFIG.roundMs > 0 && this.elapsedMs() >= CONFIG.roundMs) {
+    if (!this.lobbyIdle && CONFIG.roundMs > 0 && this.elapsedMs() >= CONFIG.roundMs) {
       this.endRound("timeup", "Time's up — round over.");
       this.advanceVisuals(dtMs);
       return;
@@ -543,6 +549,13 @@ export class Game {
         continue;
       }
       p.advanceVisual(dtMs);
+      const dn = p.dir?.name || "RIGHT";
+      if (p._animDirName !== dn) {
+        p.squash = 1;
+        p._animDirName = dn;
+      }
+      if (p.squash > 0) p.squash = Math.max(0, p.squash - dtMs / 140);
+      if (p.gulp > 0) p.gulp = Math.max(0, p.gulp - dtMs / 220);
     }
   }
 
@@ -980,6 +993,7 @@ export class Game {
     }
     p.clearTrail();
     p.justClaimed = gained + extra;
+    if (p.justClaimed > 0) p.gulp = 1;
     const fx = this._claimCells.slice(0, Math.min(280, this._claimCells.length));
     this.effects.fillSweep(fx, p.skin.fill);
     if (p.justClaimed > 0) {
@@ -993,9 +1007,20 @@ export class Game {
       for (let i = this.pickups.length - 1; i >= 0; i--) {
         const pk = this.pickups[i];
         if (pk.x !== p.x || pk.y !== p.y) continue;
+        const before = p.inventory.length;
         if (p.addPowerUp(/** @type {any} */ (pk.type))) {
           this.effects.pickupBurst?.(pk.x, pk.y, POWERUP_DEFS[pk.type]?.color || "#fff");
+          if (p === this.human) {
+            this.pickupNotices.push({
+              kind: "got",
+              type: pk.type,
+              slot: before,
+            });
+          }
           this.pickups.splice(i, 1);
+        } else if (p === this.human && before >= CONFIG.inventoryMax && !pk._fullTold) {
+          pk._fullTold = true;
+          this.pickupNotices.push({ kind: "full" });
         }
       }
     }
@@ -1029,6 +1054,7 @@ export class Game {
   }
 
   _checkWin() {
+    if (this.lobbyIdle) return;
     if (!this.human || !this.human.alive) return;
     if (this.mode === "team") {
       const red = this.grid.countOwnerPublic(TEAM.red.id) + this._cloakCount(TEAM.red.id);

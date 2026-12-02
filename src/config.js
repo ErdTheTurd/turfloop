@@ -83,32 +83,32 @@ export const CONFIG = {
 
 /** @type {PlayerSkin[]} */
 export const SKINS = [
-  { id: 1, name: "You", fill: "#349e63", trail: "#6ed49a", head: "#1f7a48", lip: "#246b42", isHuman: true },
-  { id: 2, name: "Brick", fill: "#c75245", trail: "#e8897c", head: "#8f3229", lip: "#9a3a30", persona: "hunter" },
-  { id: 3, name: "Navy", fill: "#3f73ad", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a", persona: "claimer" },
-  { id: 4, name: "Amber", fill: "#d4922a", trail: "#e8b96a", head: "#9d6614", lip: "#a86e18", persona: "aggressor" },
+  { id: 1, name: "You", fill: "#2f9e62", trail: "#6bc992", head: "#1f7a48", lip: "#246b42", isHuman: true },
+  { id: 2, name: "Brick", fill: "#d45a4a", trail: "#e8897c", head: "#a63c30", lip: "#9a3a30", persona: "hunter" },
+  { id: 3, name: "Navy", fill: "#3d74b8", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a", persona: "claimer" },
+  { id: 4, name: "Amber", fill: "#d4a03c", trail: "#e8c06a", head: "#9d6614", lip: "#a86e18", persona: "aggressor" },
   { id: 5, name: "Teal", fill: "#2f9791", trail: "#5fc4bd", head: "#1e6b66", lip: "#22736e", persona: "defender" },
-  { id: 6, name: "Plum", fill: "#915684", trail: "#bd87b0", head: "#683a5e", lip: "#724466", persona: "opportunist" },
+  { id: 6, name: "Plum", fill: "#8a5a92", trail: "#bd87b0", head: "#683a5e", lip: "#724466", persona: "opportunist" },
 ];
 
 export const TEAM = {
-  red: { id: 1, name: "Red", fill: "#c75245", trail: "#e8897c", head: "#8f3229", lip: "#9a3a30" },
-  blue: { id: 2, name: "Blue", fill: "#3f73ad", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a" },
+  red: { id: 1, name: "Red", fill: "#d45a4a", trail: "#e8897c", head: "#a63c30", lip: "#9a3a30" },
+  blue: { id: 2, name: "Blue", fill: "#3d74b8", trail: "#7aa3d0", head: "#2a547f", lip: "#2f5c8a" },
 };
 
 export const ARENA = {
-  empty: "#d2dae3",
-  emptyAlt: "#c7d1dc",
-  emptyDeep: "#b8c4d1",
-  border: "#3a4758",
-  borderInner: "#f2f6fa",
-  outside: "#10161e",
-  outsideHi: "#1c2530",
-  gridLine: "rgba(36, 48, 60, 0.1)",
-  edgeWarn: "rgba(224, 169, 59, 0.55)",
-  wall: "#0c1118",
-  wallLip: "#2a3544",
-  shadow: "rgba(18, 26, 36, 0.18)",
+  empty: "#e6e0d4",
+  emptyAlt: "#ddd6c8",
+  emptyDeep: "#d0c8b8",
+  border: "#5c5346",
+  borderInner: "#f7f3ea",
+  outside: "#c4baa8",
+  outsideHi: "#b4a992",
+  gridLine: "rgba(42, 38, 32, 0.08)",
+  edgeWarn: "rgba(212, 160, 60, 0.55)",
+  wall: "#3a342c",
+  wallLip: "#5c5346",
+  shadow: "rgba(42, 38, 32, 0.14)",
 };
 
 export const DIRS = {
@@ -136,12 +136,12 @@ export function botAggression(tick) {
 
 /** Cosmetics — local play coins only (no real-money path in UI). */
 export const SHOP_ITEMS = [
-  { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#1f7a48", desc: "Default green head." },
-  { id: "head_gold", kind: "head", name: "Gilded", cost: 35, preview: "#c9a227", desc: "Warm gold head tint." },
-  { id: "head_ice", kind: "head", name: "Ice", cost: 48, preview: "#7ec8e3", desc: "Cool icy head tint." },
-  { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6ed49a", desc: "Default trail color." },
-  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 60, preview: "#7dffb2", desc: "Bright neon trail." },
-  { id: "trail_ember", kind: "trail", name: "Ember", cost: 60, preview: "#ff9a6b", desc: "Warm ember trail." },
+  { id: "head_classic", kind: "head", name: "Classic", cost: 0, preview: "#2f9e62", desc: "Default green block head." },
+  { id: "head_gold", kind: "head", name: "Gilded", cost: 35, preview: "#c9a227", desc: "Gold block with a flat band." },
+  { id: "head_ice", kind: "head", name: "Ice", cost: 48, preview: "#7ec8e3", desc: "Icy block with a flat cap." },
+  { id: "trail_classic", kind: "trail", name: "Classic", cost: 0, preview: "#6bc992", desc: "Default trail color." },
+  { id: "trail_neon", kind: "trail", name: "Neon Dash", cost: 60, preview: "#5fe39a", desc: "Bright mint trail." },
+  { id: "trail_ember", kind: "trail", name: "Ember", cost: 60, preview: "#e8895a", desc: "Warm ember trail." },
 ];
 
 /** @param {"head"|"trail"} kind */

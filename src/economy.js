@@ -283,8 +283,13 @@ export function realMoneyPurchaseHook(_sku) {
 export function cosmeticColors(equipped = loadEquipped()) {
   const head = SHOP_ITEMS.find((i) => i.id === equipped.head);
   const trail = SHOP_ITEMS.find((i) => i.id === equipped.trail);
+  /** @type {"none"|"band"|"cap"} */
+  let hat = "none";
+  if (equipped.head === "head_gold") hat = "band";
+  else if (equipped.head === "head_ice") hat = "cap";
   return {
-    head: head?.preview || "#1f7a48",
-    trail: trail?.preview || "#6ed49a",
+    head: head?.preview || "#2f9e62",
+    trail: trail?.preview || "#6bc992",
+    hat,
   };
 }

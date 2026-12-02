@@ -11,7 +11,7 @@ import { Game } from "./game.js";
 import { Renderer } from "./render.js";
 import { Input, isCoarsePointer } from "./input.js";
 import { POWERUP_DEFS } from "./powerups.js";
-import { TIP_COPY, LOBBY_ROTATING_TIPS } from "./tips.js";
+import { LOBBY_TIP_LINES } from "./tips.js";
 import {
   loadCoins,
   saveCoins,
@@ -62,16 +62,20 @@ const overStats = document.getElementById("over-stats");
 const boostFill = document.getElementById("boost-fill");
 const inventoryEl = document.getElementById("inventory");
 const gearBarEl = document.getElementById("gear-bar");
+const pickupToastEl = document.getElementById("pickup-toast");
 const statusPills = document.getElementById("status-pills");
 const coinCountEl = document.getElementById("coin-count");
 const shopCoinsEl = document.getElementById("shop-coins");
 const shopListEl = document.getElementById("shop-list");
 const overCoinsEl = document.getElementById("over-coins");
 const coinBreakdownEl = document.getElementById("coin-breakdown");
-const howtoBody = document.getElementById("howto-body");
+const howtoPanel = document.getElementById("howto-panel");
+const btnHowto = document.getElementById("btn-howto");
+const btnHowtoClose = document.getElementById("btn-howto-close");
 const lobbyTipEl = document.getElementById("lobby-tip");
 const onlineCountEl = document.getElementById("online-count");
 const netStatusEl = document.getElementById("net-status");
+const playingLine = document.getElementById("playing-line");
 
 const game = new Game();
 const renderer = new Renderer(canvas);
@@ -96,6 +100,13 @@ let lobbyTipIndex = 0;
 let lobbyTipTimer = 0;
 let minimapTimer = 0;
 let hudSyncTimer = 0;
+/** Lightweight looping demo behind the lobby. */
+let lobbyDemo = false;
+let lobbyDemoPaused = false;
+/** @type {ReturnType<typeof setTimeout> | 0} */
+let pickupToastTimer = 0;
+let freshSlot = -1;
+let freshSlotUntil = 0;
 /** @type {ReturnType<typeof setTimeout> | 0} */
 let devEndTimer = 0;
 /** @type {number[]} debug frame draw costs (ms) */
@@ -275,6 +286,60 @@ function applyCosmetics(skin) {
   return skin;
 }
 
+function applyHumanHat(player) {
+  if (!player) return;
+  const cols = cosmeticColors(loadEquipped());
+  player.hat = cols.hat || "none";
+}
+
+function stopLobbyDemoFlags() {
+  lobbyDemo = false;
+  lobbyDemoPaused = false;
+  game.lobbyIdle = false;
+  screenTitle?.classList.remove("is-ready");
+}
+
+/** Tear down the idle demo before starting a real match. Safe to call when already stopped. */
+function stopLobbyDemo() {
+  const wasDemo = lobbyDemo || game.lobbyIdle;
+  stopLobbyDemoFlags();
+  if (!wasDemo) return;
+  // Only wipe when we were actually in the lobby demo — never after a real start.
+  game.running = false;
+  game.over = false;
+  game.players.length = 0;
+  game.human = null;
+}
+
+function startLobbyDemo() {
+  if (mpActive) return;
+  const reduced = prefersReducedMotion();
+  game.multiplayer = false;
+  game.lobbyIdle = true;
+  game.start("Demo", {
+    seed: (Math.random() * 1e9) | 0,
+    botCount: 4,
+    freezeTicks: 0,
+    skipStructures: true,
+    skipLoadout: true,
+    keepLobbyIdle: true,
+  });
+  // Park the local seat so bots own the show.
+  if (game.human) {
+    game.human.alive = false;
+    game.human.respawnAt = 0;
+  }
+  lobbyDemo = true;
+  lobbyDemoPaused = reduced || document.hidden;
+  renderer.resize();
+  renderer.terrainDirty = true;
+  refreshPalette();
+  const cam = game.players.find((p) => p.alive && p.isBot) || game.players[1];
+  if (cam) renderer.follow(cam.x, cam.y, true);
+  if (lobbyDemoPaused) game.advanceVisuals(0);
+  requestAnimationFrame(() => screenTitle?.classList.add("is-ready"));
+}
+
 function showTitle() {
   showingOver = false;
   overCoinsAwarded = false;
@@ -286,7 +351,7 @@ function showTitle() {
   screenShop?.classList.add("hidden");
   hud?.classList.add("hidden");
   input.setEnabled(false);
-  game.running = false;
+  closeHowto();
   if (mp) {
     mp.leave();
     mp = null;
@@ -295,8 +360,18 @@ function showTitle() {
   game.multiplayer = false;
   refreshCoinsUI();
   updateNetStatus();
-  fillHowtoPanel();
   showLobbyTip(true);
+  startLobbyDemo();
+}
+
+function openHowto() {
+  howtoPanel?.classList.remove("hidden");
+  btnHowto?.setAttribute("aria-expanded", "true");
+}
+
+function closeHowto() {
+  howtoPanel?.classList.add("hidden");
+  btnHowto?.setAttribute("aria-expanded", "false");
 }
 
 function reopenOverScreen() {
@@ -544,7 +619,10 @@ function refreshPalette(opts = {}) {
   for (const p of game.players) {
     // Cosmetics only when requested (solo / first host spawn) — never on every
     // host-migration refresh, or mid-match skin/trail colors get wiped.
-    if (opts.applyCosmetics && p.isHuman && p === game.human) applyCosmetics(p.skin);
+    if (opts.applyCosmetics && p.isHuman && p === game.human) {
+      applyCosmetics(p.skin);
+      applyHumanHat(p);
+    }
     if (game.mode === "team" && p.team) {
       const t = TEAM[p.team];
       p.skin.fill = t.fill;
@@ -560,6 +638,9 @@ function refreshPalette(opts = {}) {
 }
 
 function enterArena() {
+  // Flags only — Play already wiped the demo before bootstrapping the match.
+  stopLobbyDemoFlags();
+  closeHowto();
   overlay?.classList.add("hidden");
   screenOver?.classList.add("hidden");
   screenShop?.classList.add("hidden");
@@ -572,7 +653,10 @@ function enterArena() {
 
   renderer.resize();
   renderer.terrainDirty = true;
-  if (game.human) renderer.follow(game.human.x, game.human.y, true);
+  if (game.human) {
+    applyHumanHat(game.human);
+    renderer.follow(game.human.x, game.human.y, true);
+  }
 
   if (hudHint) {
     hudHint.textContent = isCoarsePointer()
@@ -596,6 +680,8 @@ async function play() {
   saveNick(nick);
   if (nickInput) nickInput.value = nick;
   saveMode(selectedMode);
+  stopLobbyDemo();
+  closeHowto();
 
   if (btnPlay) {
     btnPlay.disabled = true;
@@ -753,22 +839,86 @@ function updateLeaderboard() {
     .join("");
 }
 
-function syncInventory() {
+function syncInventory(flashSlot = -1) {
   if (!inventoryEl || !game.human) return;
+  if (flashSlot >= 0) {
+    freshSlot = flashSlot;
+    freshSlotUntil = performance.now() + 1500;
+  }
   const inv = game.human.inventory;
+  const now = performance.now();
   const slots = [];
   for (let i = 0; i < CONFIG.inventoryMax; i++) {
     const type = inv[i];
     const def = type ? POWERUP_DEFS[type] : null;
     const title = def ? `${def.label}: ${def.desc}` : `Empty slot ${i + 1}`;
+    const fresh = now < freshSlotUntil && i === freshSlot ? " is-fresh" : "";
     slots.push(
-      `<button type="button" class="inv-slot${def ? "" : " is-empty"}" data-slot="${i}" title="${escapeHtml(title)}" ${def ? "" : "disabled"}>
+      `<button type="button" class="inv-slot${def ? "" : " is-empty"}${fresh}" data-slot="${i}" title="${escapeHtml(title)}" ${def ? "" : "disabled"}>
         <span class="inv-key">${i + 1}</span>
         <span class="inv-icon" style="color:${def?.color || "#666"}">${def?.icon || "·"}</span>
       </button>`
     );
   }
   inventoryEl.innerHTML = slots.join("");
+}
+
+function hidePickupToast() {
+  if (pickupToastTimer) {
+    clearTimeout(pickupToastTimer);
+    pickupToastTimer = 0;
+  }
+  if (!pickupToastEl) return;
+  pickupToastEl.classList.add("is-out");
+  pickupToastEl.classList.remove("is-in");
+  const finish = () => {
+    pickupToastEl.classList.add("hidden");
+    pickupToastEl.classList.remove("is-out");
+    pickupToastEl.innerHTML = "";
+  };
+  if (prefersReducedMotion()) finish();
+  else setTimeout(finish, 180);
+}
+
+/**
+ * Flat pickup notice. Replaces any active toast so fast pickups stay tidy.
+ * @param {{ kind: "got"|"full", type?: string, slot?: number }} notice
+ */
+function showPickupToast(notice) {
+  if (!pickupToastEl) return;
+  if (pickupToastTimer) {
+    clearTimeout(pickupToastTimer);
+    pickupToastTimer = 0;
+  }
+  let html = "";
+  if (notice.kind === "full") {
+    html = `<span class="pickup-toast-icon" aria-hidden="true">▣</span>
+      <span class="pickup-toast-copy"><strong>Slots full</strong><span>Use a power first</span></span>`;
+  } else {
+    const def = notice.type ? POWERUP_DEFS[/** @type {keyof typeof POWERUP_DEFS} */ (notice.type)] : null;
+    if (!def) return;
+    html = `<span class="pickup-toast-icon" style="color:${def.color}" aria-hidden="true">${def.icon}</span>
+      <span class="pickup-toast-copy"><strong>${escapeHtml(def.label)}</strong><span>${escapeHtml(def.blurb)}</span></span>`;
+  }
+  pickupToastEl.innerHTML = html;
+  pickupToastEl.classList.remove("hidden", "is-out", "is-in");
+  // Force reflow so replace + replay stays crisp.
+  void pickupToastEl.offsetWidth;
+  pickupToastEl.classList.add("is-in");
+  if (typeof notice.slot === "number") syncInventory(notice.slot);
+  pickupToastTimer = setTimeout(() => {
+    pickupToastTimer = 0;
+    hidePickupToast();
+  }, 1500);
+}
+
+function drainPickupNotices() {
+  const q = game.pickupNotices;
+  if (!q.length) return;
+  // Show the newest notice; earlier ones in the same tick are superseded.
+  const last = q[q.length - 1];
+  q.length = 0;
+  showPickupToast(last);
 }
 
 function syncGearBar() {
@@ -785,31 +935,12 @@ function syncGearBar() {
     .join("");
 }
 
-function fillHowtoPanel() {
-  if (!howtoBody) return;
-  const ids = /** @type {(keyof typeof TIP_COPY)[]} */ ([
-    "tutorial",
-    "turret",
-    "pickup",
-    "boost",
-    "gear",
-    "heli",
-  ]);
-  howtoBody.innerHTML = ids
-    .map((id) => {
-      const t = TIP_COPY[id];
-      return `<h3>${escapeHtml(t.title)}</h3><p>${escapeHtml(t.body)}</p>`;
-    })
-    .join("");
-}
-
 function showLobbyTip(reset = false) {
   if (!lobbyTipEl) return;
   if (reset) lobbyTipIndex = 0;
-  const id = LOBBY_ROTATING_TIPS[lobbyTipIndex % LOBBY_ROTATING_TIPS.length];
-  const tip = TIP_COPY[id];
-  lobbyTipEl.innerHTML = `<strong>${escapeHtml(tip.title)}</strong> — ${escapeHtml(tip.body)}`;
-  lobbyTipTimer = 5500;
+  const line = LOBBY_TIP_LINES[lobbyTipIndex % LOBBY_TIP_LINES.length];
+  lobbyTipEl.textContent = line;
+  lobbyTipTimer = 5200;
 }
 
 function syncMeters() {
@@ -864,7 +995,16 @@ function frame(ts) {
 
   if (mpActive && mp) mp.update(dt);
 
-  if (mpActive && mp && !mp.isHost) {
+  if (lobbyDemo) {
+    if (!lobbyDemoPaused && !document.hidden) {
+      // Cheap idle loop: full step, but no structures and a parked human.
+      game.update(dt);
+      if (game.over) startLobbyDemo();
+    } else {
+      game.effects.update(dt / 1000);
+      game.advanceVisuals(0);
+    }
+  } else if (mpActive && mp && !mp.isHost) {
     // Client: host drives sim; animate effects + head glide locally
     game.effects.update(dt / 1000);
     game.advanceVisuals(dt);
@@ -885,8 +1025,14 @@ function frame(ts) {
     }
   }
 
-  if ((game.over || game.localOut) && !showingOver) showOver();
-  if (game.human) renderer.follow(game.human.drawX, game.human.drawY, false);
+  if (!lobbyDemo) drainPickupNotices();
+  if (!lobbyDemo && (game.over || game.localOut) && !showingOver) showOver();
+  if (lobbyDemo) {
+    const cam = game.players.find((p) => p.alive && p.isBot) || game.players.find((p) => p.alive);
+    if (cam) renderer.follow(cam.drawX, cam.drawY, false);
+  } else if (game.human) {
+    renderer.follow(game.human.drawX, game.human.drawY, false);
+  }
 
   const edgeDist = game.humanEdgeDistance();
   const t0 = _perfSampleLeft > 0 ? performance.now() : 0;
@@ -1069,6 +1215,11 @@ nickInput?.addEventListener("keydown", (e) => {
 
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (howtoPanel && !howtoPanel.classList.contains("hidden")) {
+    e.preventDefault();
+    closeHowto();
+    return;
+  }
   if (!screenShop || screenShop.classList.contains("hidden")) return;
   e.preventDefault();
   closeShop();
@@ -1087,12 +1238,17 @@ document.addEventListener("visibilitychange", () => {
     mpActive = false;
     game.multiplayer = false;
     stopOnlinePresence();
-    if (game.running) {
+    if (lobbyDemo) {
+      lobbyDemoPaused = true;
+    } else if (game.running) {
       game.running = false;
       showTitle();
       setNetStatus("Paused · tab hidden");
     }
   } else {
+    if (lobbyDemo) {
+      lobbyDemoPaused = prefersReducedMotion();
+    }
     startOnlinePresence((n) => {
       if (onlineCountEl) onlineCountEl.textContent = String(n);
       if (!mpActive && !game.running) updateNetStatus();
@@ -1101,12 +1257,17 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+btnHowto?.addEventListener("click", () => {
+  if (howtoPanel?.classList.contains("hidden")) openHowto();
+  else closeHowto();
+});
+btnHowtoClose?.addEventListener("click", () => closeHowto());
+
 nickInput.value = loadNick();
 syncLbCollapsedUI();
 syncModeUI();
 applyDevCoinGrant();
 refreshCoinsUI();
-fillHowtoPanel();
 onResize();
 showTitle();
 startOnlinePresence((n) => {
@@ -1114,14 +1275,3 @@ startOnlinePresence((n) => {
   if (!mpActive && !game.running) updateNetStatus();
 });
 raf = requestAnimationFrame(frame);
-
-game.grid.clear();
-renderer.rebuildTerrain(game.grid, fillById);
-renderer.draw({
-  grid: game.grid,
-  players: [],
-  fillById,
-  effects: game.effects,
-  focus: null,
-  edgeDist: 99,
-});
